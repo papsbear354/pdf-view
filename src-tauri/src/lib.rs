@@ -21,6 +21,8 @@ struct Win {
     ready: bool,
     /// Fenster soll mit einem neuen, leeren Dokument starten
     blank: bool,
+    /// Zusätzlich geöffnete PDFs (angehängte Seiten, Druckfassungen) – werden mit dem Fenster geschlossen
+    extra: Vec<u32>,
 }
 
 struct AppState {
@@ -49,6 +51,20 @@ fn stamp_dir(app: &AppHandle, s: &AppState) -> PathBuf {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("Stempel"),
     }
+}
+/// Merkt sich eine Datei in „Zuletzt geöffnet“ (höchstens 10)
+fn remember(app: &AppHandle, s: &AppState, path: &Path) {
+    let p = path.to_string_lossy().to_string();
+    let v = {
+        let mut set = s.settings.lock().unwrap();
+        let mut list: Vec<Value> = set.get("recent").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        list.retain(|x| x.as_str() != Some(&p));
+        list.insert(0, json!(p));
+        list.truncate(10);
+        set["recent"] = json!(list);
+        set.clone()
+    };
+    save_settings(app, &v);
 }
 fn save_settings(app: &AppHandle, v: &Value) {
     let p = settings_path(app);
@@ -166,22 +182,30 @@ struct Opened {
     signed: bool,
 }
 
+/// Schließt das bisherige Dokument eines Fensters samt Zusatz-PDFs und setzt das neue
+fn replace_doc(s: &AppState, w: &pdf::Worker, label: &str, doc: u32, file: Option<PathBuf>) {
+    let old = {
+        let mut wins = s.wins.lock().unwrap();
+        let win = wins.entry(label.to_string()).or_default();
+        win.file = file;
+        win.dirty = false;
+        let mut old = std::mem::take(&mut win.extra);
+        old.extend(win.doc.replace(doc));
+        old
+    };
+    for o in old {
+        w.close(o);
+    }
+}
+
 #[tauri::command]
-async fn doc_open(window: Window, s: St<'_>, path: String) -> Result<Opened, String> {
+async fn doc_open(app: AppHandle, window: Window, s: St<'_>, path: String, password: Option<String>) -> Result<Opened, String> {
     let p = PathBuf::from(&path);
     let bytes = std::fs::read(&p).map_err(|e| file_error(&e))?;
     let w = worker(&s)?;
-    let info = w.open(bytes).await?;
-    let old = {
-        let mut wins = s.wins.lock().unwrap();
-        let win = wins.entry(window.label().to_string()).or_default();
-        win.file = Some(p.clone());
-        win.dirty = false;
-        win.doc.replace(info.doc)
-    };
-    if let Some(o) = old {
-        w.close(o);
-    }
+    let info = w.open(bytes, password).await?;
+    replace_doc(&s, w, window.label(), info.doc, Some(p.clone()));
+    remember(&app, &s, &p);
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let _ = window.set_title(&format!("{name} – PDF Werkbank"));
     Ok(Opened { doc: info.doc, name, path, pages: info.pages, signed: info.signed })
@@ -197,17 +221,8 @@ async fn render(s: St<'_>, doc: u32, page: i32, width: i32, rot: Option<i32>) ->
 async fn doc_new(window: Window, s: St<'_>) -> Result<Opened, String> {
     let w = worker(&s)?;
     let bytes = w.blank(595.0, 842.0).await?;
-    let info = w.open(bytes).await?;
-    let old = {
-        let mut wins = s.wins.lock().unwrap();
-        let win = wins.entry(window.label().to_string()).or_default();
-        win.file = None;
-        win.dirty = false;
-        win.doc.replace(info.doc)
-    };
-    if let Some(o) = old {
-        w.close(o);
-    }
+    let info = w.open(bytes, None).await?;
+    replace_doc(&s, w, window.label(), info.doc, None);
     let name = "Neues Dokument.pdf".to_string();
     let _ = window.set_title(&format!("{name} – PDF Werkbank"));
     Ok(Opened { doc: info.doc, name, path: String::new(), pages: info.pages, signed: false })
@@ -220,14 +235,92 @@ struct SaveResult {
     incremental: bool,
 }
 
+/// PDF zum Anhängen öffnen (Dialog, wenn kein Pfad); die Seiten landen beim Speichern im Dokument
 #[tauri::command]
-async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, save_as: bool) -> Result<Option<SaveResult>, String> {
+async fn doc_import(app: AppHandle, window: Window, s: St<'_>, path: Option<String>, password: Option<String>) -> Result<Option<Opened>, String> {
+    let p = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let d = app.dialog().file().add_filter("PDF", &["pdf"]).set_title("PDF anhängen");
+            match tauri::async_runtime::spawn_blocking(move || d.blocking_pick_file()).await.map_err(|e| e.to_string())?.and_then(|p| p.into_path().ok()) {
+                Some(p) => p,
+                None => return Ok(None),
+            }
+        }
+    };
+    let bytes = std::fs::read(&p).map_err(|e| file_error(&e))?;
+    let info = worker(&s)?.open(bytes, password).await?;
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        w.extra.push(info.doc);
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(Some(Opened { doc: info.doc, name, path: p.to_string_lossy().to_string(), pages: info.pages, signed: info.signed }))
+}
+
+#[tauri::command]
+async fn fields(s: St<'_>, doc: u32, page: i32, rot: Option<i32>) -> Result<Vec<pdf::Field>, String> {
+    worker(&s)?.fields(doc, page, rot.unwrap_or(0)).await
+}
+
+fn edits(anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>) -> pdf::Edits {
+    pdf::Edits { layout, anns, forms: forms.unwrap_or_default() }
+}
+
+/// Druckfassung mit allen Änderungen; die Oberfläche zeichnet die Seiten und ruft dann `print_now`
+#[tauri::command]
+async fn print_prepare(window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>) -> Result<Opened, String> {
+    let doc = s.wins.lock().unwrap().get(window.label()).and_then(|w| w.doc).ok_or("Kein Dokument geöffnet")?;
+    let info = worker(&s)?.flatten(doc, edits(anns, layout, forms)).await?;
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        w.extra.push(info.doc);
+    }
+    Ok(Opened { doc: info.doc, name: String::new(), path: String::new(), pages: info.pages, signed: false })
+}
+
+#[tauri::command]
+fn print_now(webview: tauri::Webview) -> Result<(), String> {
+    webview.print().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn doc_close(window: Window, s: St, doc: u32) {
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        w.extra.retain(|d| *d != doc);
+    }
+    if let Some(w) = s.pdf.as_ref() {
+        w.close(doc);
+    }
+}
+
+#[derive(Serialize)]
+struct Recent {
+    path: String,
+    name: String,
+}
+
+#[tauri::command]
+fn recent_list(s: St) -> Vec<Recent> {
+    let set = s.settings.lock().unwrap();
+    set.get("recent")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .filter(|p| Path::new(p).is_file())
+                .map(|p| Recent { path: p.to_string(), name: Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>, save_as: bool) -> Result<Option<SaveResult>, String> {
     let (doc, file) = {
         let wins = s.wins.lock().unwrap();
         let w = wins.get(window.label()).ok_or("Fenster unbekannt")?;
         (w.doc.ok_or("Kein Dokument geöffnet")?, w.file.clone())
     };
-    let saved = worker(&s)?.save(doc, layout, anns).await?;
+    let saved = worker(&s)?.save(doc, edits(anns, layout, forms)).await?;
     let target = if save_as || file.is_none() {
         let mut d = app.dialog().file().add_filter("PDF", &["pdf"]).set_file_name("Neues Dokument.pdf");
         if let Some(f) = &file {
@@ -257,6 +350,7 @@ async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>
             w.dirty = false;
         }
     }
+    remember(&app, &s, &target);
     let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let _ = window.set_title(&format!("{name} – PDF Werkbank"));
     Ok(Some(SaveResult { name, path: target.to_string_lossy().to_string(), incremental: saved.incremental }))
@@ -392,7 +486,7 @@ async fn selftest_done(app: AppHandle, s: St<'_>, result: Value, path: Option<St
     let mut r = result;
     if let Some(p) = path {
         match std::fs::read(&p) {
-            Ok(b) => match worker(&s)?.open(b).await {
+            Ok(b) => match worker(&s)?.open(b, None).await {
                 Ok(i) => r["reopened_pages"] = json!(i.pages.len()),
                 Err(e) => { r["ok"] = json!(false); r["error"] = json!(e); }
             },
@@ -414,7 +508,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            initial, doc_open, doc_new, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
+            initial, doc_open, doc_new, doc_import, fields, print_prepare, print_now, doc_close, recent_list, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
             stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done
         ])
         .setup(move |app| {
@@ -480,9 +574,11 @@ pub fn run() {
             }
             if let WindowEvent::Destroyed = event {
                 let s = window.state::<AppState>();
-                let doc = s.wins.lock().unwrap().remove(window.label()).and_then(|w| w.doc);
-                if let (Some(d), Some(w)) = (doc, s.pdf.as_ref()) {
-                    w.close(d);
+                let docs: Vec<u32> = s.wins.lock().unwrap().remove(window.label()).map(|w| w.doc.into_iter().chain(w.extra).collect()).unwrap_or_default();
+                if let Some(w) = s.pdf.as_ref() {
+                    for d in docs {
+                        w.close(d);
+                    }
                 }
             }
         })

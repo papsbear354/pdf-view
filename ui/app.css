@@ -96,7 +96,7 @@ footer b{font-weight:600;color:var(--ink)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* ---------- Menüs, Seitenleiste, Stiftarten ---------- */
 .menu{position:relative}
-.pop{position:absolute;top:calc(100% + 6px);left:0;z-index:15;min-width:250px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.pop{position:absolute;top:calc(100% + 6px);left:0;z-index:15;min-width:300px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
 .pop button{display:flex;justify-content:space-between;gap:18px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:6px;background:none;cursor:pointer;text-align:left}
 .pop button:hover,.pop button:focus-visible{background:var(--hov);outline:0}
 .pop button:disabled{opacity:.4;cursor:default}
@@ -118,3 +118,35 @@ body:not(.side-open) aside{visibility:hidden;border:0}
  .pop{position:fixed;left:16px;right:16px;top:60px;min-width:0}
 }
 body:not(.stamps-on) .drawer{display:none}
+/* ---------- Formulare, Formen, Datumsstempel, Drucken, Zuletzt geöffnet ---------- */
+.fl{position:absolute;inset:0;pointer-events:none}
+body.t-select .fl>*{pointer-events:auto}
+.fld{position:absolute;border:1px solid #8fb4ff;background:rgba(232,240,255,.92);color:#0b1f4d;font-family:Helvetica,Arial,sans-serif;padding:0 3px;border-radius:2px;outline:0;margin:0;-webkit-user-select:text;user-select:text}
+.fld:focus{border-color:var(--acc);box-shadow:0 0 0 2px rgba(0,168,107,.35);background:#fff}
+textarea.fld{resize:none;padding:2px 3px;line-height:1.15}
+.fld.chk{appearance:none;-webkit-appearance:none;display:grid;place-items:center;cursor:pointer;padding:0}
+.fld.chk:checked::after{content:"✓";font-weight:700;color:#0b1f4d;font-size:inherit;line-height:1}
+.fld.chk.radio{border-radius:50%}
+.fld[disabled]{opacity:.6}
+.fld.edited{background:rgba(255,248,214,.95)}
+svg.ink path.hit{pointer-events:stroke;stroke:transparent;fill:none}
+body.t-shape .ov{cursor:crosshair;touch-action:none}
+.dstamp{display:grid;gap:6px;margin-top:10px}
+.dstamp input[type=text]{min-height:32px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);width:100%}
+.recent-h{font-size:12px;color:var(--muted);padding:6px 10px 2px}
+.pop .recent{font-size:13px}
+.pop .recent span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#recentEmpty{margin-top:18px;text-align:left}
+#recentEmpty button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#recentEmpty button:hover{background:var(--hov)}
+#pwIn{width:100%;min-height:38px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+#printArea{display:none}
+@media print{
+ @page{margin:0}
+ html,body{height:auto;overflow:visible;display:block;background:#fff}
+ body>*:not(#printArea){display:none!important}
+ #printArea{display:block}
+ .pp{break-after:page;page-break-after:always;height:100vh;display:flex;align-items:center;justify-content:center}
+ .pp:last-child{break-after:auto;page-break-after:auto}
+ .pp img{max-width:100%;max-height:100%;object-fit:contain}
+}

@@ -15,10 +15,14 @@
   <div class="pop" role="menu" hidden>
    <button role="menuitem" data-cmd="new">Neu (leeres PDF)<kbd>Strg+N</kbd></button>
    <button role="menuitem" data-cmd="open">Öffnen …<kbd>Strg+O</kbd></button>
+   <div id="recentList"></div>
    <hr>
    <button role="menuitem" data-cmd="save" data-doc>Speichern<kbd>Strg+S</kbd></button>
    <button role="menuitem" data-cmd="save-as" data-doc>Speichern unter …<kbd>Strg+⇧+S</kbd></button>
    <button role="menuitem" data-cmd="save-close" data-doc>Speichern &amp; schließen<kbd>Strg+Enter</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="import" data-doc>PDF einfügen (nach aktueller Seite) …</button>
+   <button role="menuitem" data-cmd="print" data-doc>Drucken …<kbd>Strg+P</kbd></button>
    <hr>
    <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
   </div>
@@ -27,6 +31,7 @@
   <button class="btn" aria-haspopup="menu" aria-expanded="false" data-doc>Seite ▾</button>
   <div class="pop" role="menu" hidden>
    <button role="menuitem" data-cmd="page-add" data-doc>Leere Seite danach einfügen</button>
+   <button role="menuitem" data-cmd="import" data-doc>PDF danach einfügen …</button>
    <button role="menuitem" data-cmd="page-rot-r" data-doc>Seite rechts drehen<kbd>R</kbd></button>
    <button role="menuitem" data-cmd="page-rot-l" data-doc>Seite links drehen<kbd>⇧+R</kbd></button>
    <hr>
@@ -37,6 +42,7 @@
   <button class="tb" data-t="select" aria-pressed="true" title="Auswählen (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span class="l">Auswählen</span></button>
   <button class="tb" data-t="text" aria-pressed="false" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="l">Text</span></button>
   <button class="tb" data-t="pen" aria-pressed="false" title="Stift (P)"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/></svg><span class="l">Stift</span></button>
+  <button class="tb" data-t="shape" aria-pressed="false" title="Formen: Pfeil, Rahmen, Kreis, Haken (F)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="9" height="9" rx="1"/><path d="M11 13L20 4M14 4h6v6"/></svg><span class="l">Formen</span></button>
   <button class="tb" data-t="erase" aria-pressed="false" title="Radierer (E) – löscht Stiftstriche"><svg viewBox="0 0 24 24"><path d="M8 20h12"/><path d="M4 15l9-9 6 6-7 7H8z"/><path d="M9 10l6 6"/></svg><span class="l">Radierer</span></button>
   <button class="tb" data-t="stamp" aria-pressed="false" title="Stempel / Unterschrift (S)"><svg viewBox="0 0 24 24"><path d="M9 4h6v6l3 3v3H6v-3l3-3z"/><path d="M5 20h14"/></svg><span class="l">Stempel</span></button>
  </div>
@@ -61,6 +67,8 @@
     <h1>PDF öffnen</h1>
     <p>Datei hierher ziehen oder auswählen. Gespeichert wird direkt in dieselbe Datei – so übernimmt DocuWare „Bearbeiten“ die Änderungen.</p>
     <button class="btn pri" id="emptyOpen">PDF auswählen …</button>
+    <button class="btn" id="emptyNew">Leeres PDF</button>
+    <div id="recentEmpty"></div>
    </div>
   </div>
  </div>
@@ -69,6 +77,7 @@
    <h2>Stempel &amp; Unterschriften</h2>
    <div class="cards" id="cards"></div>
    <div class="row"><button class="btn" id="addImg">+ Bild hinzufügen</button></div>
+   <div class="dstamp" id="dstamp"></div>
    <div class="row"><label><input type="checkbox" id="rmWhite" checked> Weißen Hintergrund entfernen</label></div>
    <p class="note">Klicken und auf die Seite tippen, oder direkt auf die Seite ziehen. PNG, JPG und BMP werden als PNG mit Transparenz abgelegt.</p>
    <p class="note path" id="stampDir"></p>
@@ -89,6 +98,15 @@
   <div class="row end"><button class="btn" id="cdCancel">Abbrechen</button><button class="btn" id="cdDiscard">Nicht speichern</button><button class="btn pri" id="cdSave">Speichern</button></div>
  </div>
 </div>
+<div class="modal" id="pwDlg" hidden>
+ <form class="box" role="dialog" aria-modal="true" aria-labelledby="pwT">
+  <h2 id="pwT">Passwort erforderlich</h2>
+  <p id="pwText">Dieses PDF ist mit einem Passwort geschützt.</p>
+  <div class="row"><input type="password" id="pwIn" autocomplete="off" aria-label="Passwort"></div>
+  <div class="row end"><button type="button" class="btn" id="pwCancel">Abbrechen</button><button class="btn pri" id="pwOk">Öffnen</button></div>
+ </form>
+</div>
+<div id="printArea" aria-hidden="true"></div>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
 </body>
