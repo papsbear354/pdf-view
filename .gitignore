@@ -1,0 +1,7 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/pdfium/*
+!src-tauri/pdfium/.gitkeep
+.DS_Store
+*.log

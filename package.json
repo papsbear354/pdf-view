@@ -1,0 +1,17 @@
+{
+  "name": "pdf-werkbank",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "vendor": "node -e \"require('fs').copyFileSync('node_modules/perfect-freehand/dist/esm/index.mjs','ui/vendor/perfect-freehand.js')\"",
+    "pdfium": "node scripts/fetch-pdfium.mjs",
+    "test": "cd src-tauri && cargo test --lib -- --nocapture"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "perfect-freehand": "^1.2.2"
+  }
+}

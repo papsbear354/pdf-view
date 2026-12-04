@@ -1,0 +1,88 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            pdfium: win-x64
+            bundles: nsis
+            test: true
+          - name: Mac (Apple Silicon)
+            os: macos-latest
+            target: aarch64-apple-darwin
+            pdfium: mac-arm64
+            bundles: app,dmg
+            test: true
+          - name: Mac (Intel)
+            os: macos-latest
+            target: x86_64-apple-darwin
+            pdfium: mac-x64
+            bundles: app,dmg
+            test: false
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.target }}
+
+      - run: npm ci
+
+      - name: PDFium holen
+        run: node scripts/fetch-pdfium.mjs ${{ matrix.pdfium }}
+
+      - name: Test PDF-Kern
+        if: matrix.test
+        working-directory: src-tauri
+        run: cargo test --lib -- --nocapture
+
+      - name: App bauen
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Installer einsammeln
+        shell: bash
+        run: |
+          mkdir -p out
+          B=src-tauri/target/${{ matrix.target }}/release/bundle
+          cp $B/nsis/*.exe out/ 2>/dev/null || true
+          cp $B/dmg/*.dmg out/ 2>/dev/null || true
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Werkbank-${{ matrix.pdfium }}
+          path: out/*
+
+      - name: Release-Entwurf (bei Tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: out/*

@@ -1,0 +1,81 @@
+# PDF Werkbank
+
+Ein schlanker PDF-Editor für Windows und Mac: PDFs ansehen, **unterschreiben, stempeln, beschriften und mit dem Stift darauf schreiben** – und direkt in dieselbe Datei speichern. Damit funktioniert auch **DocuWare „Bearbeiten“**: DocuWare legt die Datei in einen Temp-Ordner, öffnet sie mit dem Standard-PDF-Programm und lädt sie nach dem Speichern wieder hoch.
+
+## Was sie kann
+
+- **Stempel & Unterschriften** aus einem Ordner (PNG, JPG, BMP – weißer Hintergrund wird auf Wunsch entfernt, abgelegt wird immer PNG mit Transparenz). Der Ordner kann auf einem Netzlaufwerk liegen, dann haben alle dieselben Stempel.
+- Auf die Seite tippen oder hineinziehen, verschieben, skalieren, „Auf alle Seiten setzen“.
+- **Text** frei auf die Seite setzen, mehrzeilig, Größe und Farbe.
+- **Stift** mit Druckstufen (Surface-Stift, Wacom, Windows Ink), Radierer – auch die Radierer-Taste am Stift. Option „Nur der Stift schreibt“, damit der Handballen nicht malt.
+- **Speichern in dieselbe Datei**, ohne Umbenennen oder Ersetzen. Wenn möglich **inkrementell**: Das Original bleibt Byte für Byte erhalten, die Änderungen werden angehängt. Digital signierte PDFs bleiben dadurch für den signierten Stand gültig.
+- Rückgängig, Zoom (auch Strg + Mausrad / Trackpad), Seitenvorschau, gedrehte Seiten.
+
+## Installieren
+
+Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actions-Läufe.
+
+- **Windows:** `PDF Werkbank_x.y.z_x64-setup.exe` ausführen. Die App ist (noch) nicht signiert – SmartScreen fragt beim ersten Mal: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Mac:** `.dmg` öffnen, App in „Programme“ ziehen. Beim ersten Start Rechtsklick → „Öffnen“ (nicht signiert).
+
+### Als Standard-PDF-Programm festlegen (für DocuWare)
+
+- **Windows 10/11:** Rechtsklick auf irgendeine PDF → „Öffnen mit“ → „Andere App auswählen“ → *PDF Werkbank* → „Immer“. Oder Einstellungen → Apps → Standard-Apps → `.pdf`.
+- **Mac:** Rechtsklick auf eine PDF → „Informationen“ → „Öffnen mit: PDF Werkbank“ → „Alle ändern…“.
+
+### Ablauf mit DocuWare
+
+1. In DocuWare auf **Bearbeiten** klicken – das PDF öffnet sich in der Werkbank.
+2. Unterschreiben, stempeln, schreiben.
+3. **Speichern & schließen** (Strg+Enter). DocuWare übernimmt die geänderte Datei.
+
+## Tastenkürzel
+
+| Taste | Funktion |
+|---|---|
+| V / T / P / E / S | Auswählen / Text / Stift / Radierer / Stempel |
+| Strg+S | Speichern (in dieselbe Datei) |
+| Strg+Umschalt+S | Speichern unter … |
+| Strg+Enter | Speichern & schließen |
+| Strg+Z | Rückgängig |
+| Entf | Auswahl löschen |
+| Strg + / − / 0 | Zoom / Seitenbreite |
+
+(Auf dem Mac jeweils ⌘ statt Strg.)
+
+## Aufbau
+
+- **Tauri 2** (Rust) als App-Hülle – kleine Installer, schneller Start.
+- **PDFium** (die PDF-Engine aus Chrome) zeichnet und speichert, angebunden über [`pdfium-render`](https://crates.io/crates/pdfium-render). Alles PDF-Spezifische steckt in [`src-tauri/src/pdf.rs`](src-tauri/src/pdf.rs).
+- Oberfläche in schlichtem HTML/CSS/JS ohne Build-Schritt: [`ui/`](ui/). Stiftstriche werden mit [`perfect-freehand`](https://github.com/steveruizok/perfect-freehand) zu Umrissen geglättet und als gefüllte Pfade ins PDF geschrieben.
+
+## Entwickeln
+
+Voraussetzungen: [Rust](https://rustup.rs), Node.js 20+, unter Windows die „Desktop development with C++“-Build-Tools.
+
+```bash
+npm install
+npm run pdfium        # passende PDFium-Bibliothek nach src-tauri/pdfium laden
+npm run dev           # App starten
+npm test              # PDF-Kern testen (legt Vorschaubilder im Temp-Ordner ab)
+npm run build         # Installer für das aktuelle System bauen
+```
+
+Oberfläche ohne Rust ausprobieren: `python3 -m http.server` im Projektordner, dann `http://localhost:8000/dev/mock.html` öffnen.
+
+Ende-zu-Ende-Selbsttest der fertigen App (öffnet, unterschreibt, speichert, prüft nach):
+
+```bash
+src-tauri/target/release/pdf-werkbank --selftest pfad/zu/test.pdf
+```
+
+## Bekannte Grenzen
+
+- Text wird in Helvetica gesetzt (westeuropäische Zeichen inkl. Umlaute und €).
+- Passwortgeschützte PDFs werden noch nicht geöffnet.
+- Formularfelder werden angezeigt, aber noch nicht ausgefüllt.
+- Eingefügte Elemente werden fest ins PDF geschrieben; nach erneutem Öffnen sind sie Teil der Seite.
+
+## Lizenzen
+
+PDFium: BSD-3-Clause / Apache-2.0 (wird als `PDFIUM-LICENSE.txt` mitgeliefert). pdfium-render: MIT/Apache-2.0. perfect-freehand: MIT. Tauri: MIT/Apache-2.0.

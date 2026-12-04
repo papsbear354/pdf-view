@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Werkbank (Oberflächen-Test)</title>
+<link rel="stylesheet" href="../ui/app.css">
+<script>
+// Ersatz für das Rust-Backend: Oberfläche im Browser testen (python3 -m http.server, dann /dev/mock.html)
+const pages=[{w:595,h:842},{w:842,h:595},{w:595,h:842}];
+async function fakePage(i,width){const s=pages[i],c=document.createElement('canvas');c.width=width;c.height=Math.round(width*s.h/s.w);const x=c.getContext('2d'),k=width/s.w;
+x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.fillStyle='#111';x.font='bold 26px Helvetica';x.fillText(i?'Prüfprotokoll':'Lieferschein',56,96);
+x.font='11px Helvetica';x.fillStyle='#555';x.fillText('Musterbau GmbH · Seite '+(i+1),56,60);
+for(let r=0;r<14;r++){x.fillStyle=r%2?'#f1f1f1':'#fafafa';x.fillRect(56,150+r*24,s.w-112,22);x.fillStyle='#333';x.fillText('Position '+(r+1)+'   Kantteil nach Zeichnung 44'+r,64,165+r*24)}
+x.strokeStyle='#111';x.beginPath();x.moveTo(s.w-260,s.h-110);x.lineTo(s.w-56,s.h-110);x.stroke();x.fillText('Unterschrift',s.w-260,s.h-96);
+return new Promise(r=>c.toBlob(b=>b.arrayBuffer().then(r),'image/jpeg',.9));}
+let st=[];
+window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
+ case 'initial':return{file:'/Beispiel/Lieferschein-2026-1184.pdf',stamp_dir:'/Users/beispiel/Stempel',settings:{},platform:'macos',selftest:false};
+ case 'doc_open':return{doc:1,name:'Lieferschein-2026-1184.pdf',path:a.path,pages,signed:false};
+ case 'render':return fakePage(a.page,a.width);
+ case 'stamps_list':return st;
+ case 'stamp_add':st.push({id:a.name+'.png',name:a.name,src:a.png});return a.name+'.png';
+ case 'doc_save':return{name:'Lieferschein-2026-1184.pdf',path:'x',incremental:true};
+ default:return null}}},
+ webviewWindow:{getCurrentWebviewWindow:()=>({listen:async()=>()=>{},onDragDropEvent:async()=>()=>{},close(){}})}};
+// Beispiel-Unterschrift
+{const c=document.createElement('canvas');c.width=600;c.height=200;const x=c.getContext('2d');x.strokeStyle='#1f3a93';x.lineWidth=6;x.lineCap='round';x.beginPath();for(let i=0;i<=300;i++){const t=i/300,px=30+520*t+18*Math.cos(t*40),py=100-36*Math.sin(t*40)*(.6+.4*Math.sin(t*6));i?x.lineTo(px,py):x.moveTo(px,py)}x.stroke();st.push({id:'Unterschrift.png',name:'Unterschrift (Beispiel)',src:c.toDataURL()});}
+</script>
+</head>
+<body class="t-select nodoc">
+<header>
+ <span class="brand">PDF Werkbank</span>
+ <span class="doc" id="docName"></span>
+ <button class="btn" id="openBtn" title="PDF öffnen (Strg+O)">Öffnen</button>
+ <div class="grp" role="toolbar" aria-label="Werkzeuge" id="tools">
+  <button class="tb" data-t="select" aria-pressed="true" title="Auswählen (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span class="l">Auswählen</span></button>
+  <button class="tb" data-t="text" aria-pressed="false" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="l">Text</span></button>
+  <button class="tb" data-t="pen" aria-pressed="false" title="Stift (P)"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/></svg><span class="l">Stift</span></button>
+  <button class="tb" data-t="erase" aria-pressed="false" title="Radierer (E) – löscht Stiftstriche"><svg viewBox="0 0 24 24"><path d="M8 20h12"/><path d="M4 15l9-9 6 6-7 7H8z"/><path d="M9 10l6 6"/></svg><span class="l">Radierer</span></button>
+  <button class="tb" data-t="stamp" aria-pressed="false" title="Stempel / Unterschrift (S)"><svg viewBox="0 0 24 24"><path d="M9 4h6v6l3 3v3H6v-3l3-3z"/><path d="M5 20h14"/></svg><span class="l">Stempel</span></button>
+ </div>
+ <div class="grp">
+  <button class="tb" id="undoBtn" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+  <button class="tb" id="zoomOut" title="Verkleinern (Strg −)" aria-label="Verkleinern">−</button>
+  <button class="tb" id="zoomFit" title="Seitenbreite (Strg 0)"><span id="zoomLbl">100 %</span></button>
+  <button class="tb" id="zoomIn" title="Vergrößern (Strg +)" aria-label="Vergrößern">+</button>
+ </div>
+ <span class="sp"></span>
+ <button class="btn" id="drawerBtn">Stempel</button>
+ <button class="btn" id="saveCloseBtn" title="Speichern und Fenster schließen (Strg+Enter)">Speichern &amp; schließen</button>
+ <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
+ <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main>
+ <nav id="thumbs" aria-label="Seiten"></nav>
+ <div id="view">
+  <div id="pages">
+   <div class="empty">
+    <h1>PDF öffnen</h1>
+    <p>Datei hierher ziehen oder auswählen. Gespeichert wird direkt in dieselbe Datei – so übernimmt DocuWare „Bearbeiten“ die Änderungen.</p>
+    <button class="btn pri" id="emptyOpen">PDF auswählen …</button>
+   </div>
+  </div>
+ </div>
+ <aside id="side">
+  <section class="drawer">
+   <h2>Stempel &amp; Unterschriften</h2>
+   <div class="cards" id="cards"></div>
+   <div class="row"><button class="btn" id="addImg">+ Bild hinzufügen</button></div>
+   <div class="row"><label><input type="checkbox" id="rmWhite" checked> Weißen Hintergrund entfernen</label></div>
+   <p class="note">Klicken und auf die Seite tippen, oder direkt auf die Seite ziehen. PNG, JPG und BMP werden als PNG mit Transparenz abgelegt.</p>
+   <p class="note path" id="stampDir"></p>
+   <div class="row"><button class="btn sm" id="dirChoose">Ordner wählen …</button><button class="btn sm" id="dirOpen">Ordner öffnen</button></div>
+  </section>
+  <section id="props"></section>
+  <section>
+   <h2>Datei</h2>
+   <p class="muted" id="saveNote">Noch kein Dokument geöffnet.</p>
+  </section>
+ </aside>
+</main>
+<footer><span id="stPage"></span><span id="stCount"></span><span id="stDirty"></span><span id="stHint"></span></footer>
+<div class="modal" id="closeDlg" hidden>
+ <div class="box" role="dialog" aria-modal="true" aria-labelledby="cdT">
+  <h2 id="cdT">Änderungen speichern?</h2>
+  <p id="cdText">Das Dokument wurde bearbeitet.</p>
+  <div class="row end"><button class="btn" id="cdCancel">Abbrechen</button><button class="btn" id="cdDiscard">Nicht speichern</button><button class="btn pri" id="cdSave">Speichern</button></div>
+ </div>
+</div>
+<div id="toast" role="status"></div>
+<script type="module" src="../ui/app.js"></script>
+</body>
+</html>

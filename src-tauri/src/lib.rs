@@ -1,0 +1,477 @@
+//! PDF Werkbank – App-Hülle: Fenster, Dateien, Stempelordner, Einstellungen.
+
+pub mod pdf;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{ipc::Response, AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+#[derive(Default)]
+struct Win {
+    file: Option<PathBuf>,
+    doc: Option<u32>,
+    dirty: bool,
+    force: bool,
+    ready: bool,
+}
+
+struct AppState {
+    pdf: Option<pdf::Worker>,
+    pdf_error: Option<String>,
+    wins: Mutex<HashMap<String, Win>>,
+    settings: Mutex<Value>,
+    selftest: bool,
+    counter: Mutex<u32>,
+}
+
+type St<'a> = State<'a, AppState>;
+
+fn worker<'a>(s: &'a AppState) -> Result<&'a pdf::Worker, String> {
+    s.pdf.as_ref().ok_or_else(|| s.pdf_error.clone().unwrap_or_else(|| "PDFium fehlt".into()))
+}
+
+/* ---------- Einstellungen & Stempelordner ---------- */
+
+fn settings_path(app: &AppHandle) -> PathBuf {
+    app.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir()).join("einstellungen.json")
+}
+fn stamp_dir(app: &AppHandle, s: &AppState) -> PathBuf {
+    let set = s.settings.lock().unwrap();
+    match set.get("stampDir").and_then(|v| v.as_str()) {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("Stempel"),
+    }
+}
+fn save_settings(app: &AppHandle, v: &Value) {
+    let p = settings_path(app);
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, serde_json::to_vec_pretty(v).unwrap_or_default());
+}
+
+/* ---------- Fenster ---------- */
+
+fn new_window(app: &AppHandle, file: Option<PathBuf>) -> tauri::Result<WebviewWindow> {
+    let s = app.state::<AppState>();
+    let label = {
+        let mut c = s.counter.lock().unwrap();
+        *c += 1;
+        format!("w{}", *c)
+    };
+    s.wins.lock().unwrap().insert(label.clone(), Win { file, ..Default::default() });
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title("PDF Werkbank")
+        .inner_size(1320.0, 900.0)
+        .min_inner_size(420.0, 400.0)
+        .visible(!s.selftest)
+        .build()
+}
+
+/// Datei öffnen: in einem leeren Fenster, sonst in einem neuen
+fn open_in_app(app: &AppHandle, path: PathBuf) {
+    let s = app.state::<AppState>();
+    let target = {
+        let mut wins = s.wins.lock().unwrap();
+        let free = wins.iter_mut().find(|(_, w)| w.file.is_none() && !w.dirty);
+        free.map(|(label, w)| {
+            w.file = Some(path.clone());
+            (label.clone(), w.ready)
+        })
+    };
+    match target {
+        Some((label, ready)) => {
+            if let Some(win) = app.get_webview_window(&label) {
+                if ready {
+                    let _ = win.emit_to(&label, "load", path.to_string_lossy().to_string());
+                }
+                let _ = win.set_focus();
+            }
+        }
+        None => {
+            let _ = new_window(app, Some(path));
+        }
+    }
+}
+
+fn pdf_from_args() -> Option<PathBuf> {
+    std::env::args().skip(1).map(PathBuf::from).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && p.is_file())
+}
+
+fn file_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        PermissionDenied => "Die Datei ist schreibgeschützt oder von einem anderen Programm gesperrt.".into(),
+        NotFound => "Die Datei gibt es nicht mehr (verschoben oder gelöscht?).".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// Schreibt in DIESELBE Datei (kein Umbenennen, kein Ersetzen) – so erkennt DocuWare die Änderung
+fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+    f.set_len(0)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/* ---------- Befehle für die Oberfläche ---------- */
+
+#[derive(Serialize)]
+struct Initial {
+    file: Option<String>,
+    error: Option<String>,
+    stamp_dir: String,
+    settings: Value,
+    platform: &'static str,
+    selftest: bool,
+    version: String,
+}
+
+#[tauri::command]
+fn initial(app: AppHandle, window: Window, s: St) -> Initial {
+    let file = {
+        let mut wins = s.wins.lock().unwrap();
+        let w = wins.entry(window.label().to_string()).or_default();
+        w.ready = true;
+        w.file.as_ref().map(|p| p.to_string_lossy().to_string())
+    };
+    Initial {
+        file,
+        error: s.pdf_error.clone(),
+        stamp_dir: stamp_dir(&app, &s).to_string_lossy().to_string(),
+        settings: s.settings.lock().unwrap().clone(),
+        platform: std::env::consts::OS,
+        selftest: s.selftest,
+        version: app.package_info().version.to_string(),
+    }
+}
+
+#[derive(Serialize)]
+struct Opened {
+    doc: u32,
+    name: String,
+    path: String,
+    pages: Vec<pdf::PageSize>,
+    signed: bool,
+}
+
+#[tauri::command]
+async fn doc_open(window: Window, s: St<'_>, path: String) -> Result<Opened, String> {
+    let p = PathBuf::from(&path);
+    let bytes = std::fs::read(&p).map_err(|e| file_error(&e))?;
+    let w = worker(&s)?;
+    let info = w.open(bytes).await?;
+    let old = {
+        let mut wins = s.wins.lock().unwrap();
+        let win = wins.entry(window.label().to_string()).or_default();
+        win.file = Some(p.clone());
+        win.dirty = false;
+        win.doc.replace(info.doc)
+    };
+    if let Some(o) = old {
+        w.close(o);
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    Ok(Opened { doc: info.doc, name, path, pages: info.pages, signed: info.signed })
+}
+
+#[tauri::command]
+async fn render(s: St<'_>, doc: u32, page: i32, width: i32) -> Result<Response, String> {
+    Ok(Response::new(worker(&s)?.render(doc, page, width).await?))
+}
+
+#[derive(Serialize)]
+struct SaveResult {
+    name: String,
+    path: String,
+    incremental: bool,
+}
+
+#[tauri::command]
+async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, save_as: bool) -> Result<Option<SaveResult>, String> {
+    let (doc, file) = {
+        let wins = s.wins.lock().unwrap();
+        let w = wins.get(window.label()).ok_or("Fenster unbekannt")?;
+        (w.doc.ok_or("Kein Dokument geöffnet")?, w.file.clone())
+    };
+    let saved = worker(&s)?.save(doc, anns).await?;
+    let target = if save_as || file.is_none() {
+        let mut d = app.dialog().file().add_filter("PDF", &["pdf"]);
+        if let Some(f) = &file {
+            if let Some(n) = f.file_name() {
+                d = d.set_file_name(n.to_string_lossy());
+            }
+            if let Some(dir) = f.parent() {
+                d = d.set_directory(dir);
+            }
+        }
+        match tauri::async_runtime::spawn_blocking(move || d.blocking_save_file()).await.map_err(|e| e.to_string())? {
+            Some(fp) => fp.into_path().map_err(|e| e.to_string())?,
+            None => return Ok(None),
+        }
+    } else {
+        file.unwrap()
+    };
+    if target.exists() {
+        write_in_place(&target, &saved.bytes).map_err(|e| file_error(&e))?;
+    } else {
+        std::fs::write(&target, &saved.bytes).map_err(|e| file_error(&e))?;
+    }
+    {
+        let mut wins = s.wins.lock().unwrap();
+        if let Some(w) = wins.get_mut(window.label()) {
+            w.file = Some(target.clone());
+            w.dirty = false;
+        }
+    }
+    let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    Ok(Some(SaveResult { name, path: target.to_string_lossy().to_string(), incremental: saved.incremental }))
+}
+
+#[tauri::command]
+async fn open_dialog(app: AppHandle) -> Result<Option<String>, String> {
+    let d = app.dialog().file().add_filter("PDF", &["pdf"]);
+    let r = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_file()).await.map_err(|e| e.to_string())?;
+    Ok(r.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn open_new_window(app: AppHandle, path: String) -> Result<(), String> {
+    new_window(&app, Some(PathBuf::from(path))).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_dirty(window: Window, s: St, dirty: bool) {
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        w.dirty = dirty;
+    }
+    let t = window.title().unwrap_or_default();
+    let t = t.trim_start_matches("• ");
+    let _ = window.set_title(&if dirty { format!("• {t}") } else { t.to_string() });
+}
+
+#[tauri::command]
+fn close_now(window: Window, s: St) {
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        w.force = true;
+    }
+    let _ = window.close();
+}
+
+#[derive(Serialize)]
+struct Stamp {
+    id: String,
+    name: String,
+    src: String,
+}
+
+#[tauri::command]
+fn stamps_list(app: AppHandle, s: St) -> Result<Vec<Stamp>, String> {
+    let dir = stamp_dir(&app, &s);
+    std::fs::create_dir_all(&dir).map_err(|_| format!("Stempelordner nicht erreichbar: {}", dir.display()))?;
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.to_lowercase().ends_with(".png"))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    Ok(names
+        .into_iter()
+        .filter_map(|n| {
+            let b = std::fs::read(dir.join(&n)).ok()?;
+            Some(Stamp {
+                name: n[..n.len() - 4].to_string(),
+                src: format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
+                id: n,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn stamp_add(app: AppHandle, s: St, name: String, png: String) -> Result<String, String> {
+    let dir = stamp_dir(&app, &s);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let base: String = name.chars().map(|c| if "\\/:*?\"<>|".contains(c) { ' ' } else { c }).collect::<String>().trim().chars().take(80).collect();
+    let base = if base.is_empty() { "Stempel".to_string() } else { base };
+    let mut n = format!("{base}.png");
+    let mut i = 2;
+    while dir.join(&n).exists() {
+        n = format!("{base} ({i}).png");
+        i += 1;
+    }
+    let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png.split(',').last().unwrap_or("")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(&n), raw).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// Verschiebt einen Stempel in den Unterordner „Entfernt“ (nichts geht verloren)
+#[tauri::command]
+fn stamp_remove(app: AppHandle, s: St, id: String) -> Result<(), String> {
+    let dir = stamp_dir(&app, &s);
+    let name = Path::new(&id).file_name().ok_or("Ungültiger Name")?;
+    let bin = dir.join("Entfernt");
+    std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    std::fs::rename(dir.join(name), bin.join(name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stamp_dir_choose(app: AppHandle, s: St<'_>) -> Result<Option<String>, String> {
+    let d = app.dialog().file().set_title("Stempelordner wählen (z. B. Netzlaufwerk für alle)");
+    let r = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_folder()).await.map_err(|e| e.to_string())?;
+    let Some(p) = r.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let v = {
+        let mut set = s.settings.lock().unwrap();
+        set["stampDir"] = json!(p.to_string_lossy());
+        set.clone()
+    };
+    save_settings(&app, &v);
+    Ok(Some(p.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn stamp_dir_open(app: AppHandle, s: St) -> Result<(), String> {
+    let dir = stamp_dir(&app, &s);
+    let _ = std::fs::create_dir_all(&dir);
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn settings_set(app: AppHandle, s: St, patch: Value) {
+    let v = {
+        let mut set = s.settings.lock().unwrap();
+        if let (Some(obj), Some(p)) = (set.as_object_mut(), patch.as_object()) {
+            for (k, val) in p {
+                obj.insert(k.clone(), val.clone());
+            }
+        }
+        set.clone()
+    };
+    save_settings(&app, &v);
+}
+
+/// Selbsttest: Oberfläche meldet ihr Ergebnis, der Kern prüft die gespeicherte Datei nach
+#[tauri::command]
+async fn selftest_done(app: AppHandle, s: St<'_>, result: Value, path: Option<String>) -> Result<(), String> {
+    let mut r = result;
+    if let Some(p) = path {
+        match std::fs::read(&p) {
+            Ok(b) => match worker(&s)?.open(b).await {
+                Ok(i) => r["reopened_pages"] = json!(i.pages.len()),
+                Err(e) => { r["ok"] = json!(false); r["error"] = json!(e); }
+            },
+            Err(e) => { r["ok"] = json!(false); r["error"] = json!(e.to_string()); }
+        }
+    }
+    println!("SELFTEST {r}");
+    let ok = r["ok"].as_bool().unwrap_or(false);
+    app.exit(if ok { 0 } else { 1 });
+    Ok(())
+}
+
+/* ---------- Start ---------- */
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let selftest = std::env::args().any(|a| a == "--selftest");
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            initial, doc_open, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
+            stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // PDFium suchen: im App-Paket, sonst im Projektordner (Entwicklung)
+            let candidates = [
+                app.path().resource_dir().ok().map(|d| pdf::lib_in(&d.join("pdfium"))),
+                Some(pdf::lib_in(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pdfium"))),
+            ];
+            let lib = candidates.into_iter().flatten().find(|p| p.exists());
+            let (worker, err) = match lib {
+                Some(p) => match pdf::Worker::start(p) {
+                    Ok(w) => (Some(w), None),
+                    Err(e) => (None, Some(e)),
+                },
+                None => (None, Some("Die PDF-Bibliothek (PDFium) fehlt im Programmordner.".into())),
+            };
+            let mut settings: Value = std::fs::read(settings_path(&handle)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+            if selftest {
+                settings = json!({ "stampDir": std::env::temp_dir().join("werkbank-selftest-stempel").to_string_lossy() });
+            }
+            app.manage(AppState {
+                pdf: worker,
+                pdf_error: err,
+                wins: Mutex::new(HashMap::new()),
+                settings: Mutex::new(settings),
+                selftest,
+                counter: Mutex::new(0),
+            });
+            if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
+                new_window(&handle, pdf_from_args())?;
+            } else {
+                // macOS: kurz warten, ob die Datei per „Öffnen mit“ kommt
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    let h2 = h.clone();
+                    let _ = h.run_on_main_thread(move || {
+                        if h2.webview_windows().is_empty() {
+                            let _ = new_window(&h2, None);
+                        }
+                    });
+                });
+            }
+            if selftest {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    println!("SELFTEST {{\"ok\":false,\"error\":\"Zeitüberschreitung\"}}");
+                    h.exit(2);
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let s = window.state::<AppState>();
+                let ask = s.wins.lock().unwrap().get(window.label()).is_some_and(|w| w.dirty && !w.force);
+                if ask {
+                    api.prevent_close();
+                    let _ = window.emit_to(window.label(), "close-requested", ());
+                }
+            }
+            if let WindowEvent::Destroyed = event {
+                let s = window.state::<AppState>();
+                let doc = s.wins.lock().unwrap().remove(window.label()).and_then(|w| w.doc);
+                if let (Some(d), Some(w)) = (doc, s.pdf.as_ref()) {
+                    w.close(d);
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("PDF Werkbank konnte nicht starten");
+
+    app.run(|handle, event| {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let RunEvent::Opened { urls } = &event {
+            for u in urls {
+                if let Ok(p) = u.to_file_path() {
+                    open_in_app(handle, p);
+                }
+            }
+        }
+        let _ = (handle, &event);
+    });
+}
