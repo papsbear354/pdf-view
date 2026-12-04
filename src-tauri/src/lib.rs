@@ -19,6 +19,8 @@ struct Win {
     dirty: bool,
     force: bool,
     ready: bool,
+    /// Fenster soll mit einem neuen, leeren Dokument starten
+    blank: bool,
 }
 
 struct AppState {
@@ -58,14 +60,14 @@ fn save_settings(app: &AppHandle, v: &Value) {
 
 /* ---------- Fenster ---------- */
 
-fn new_window(app: &AppHandle, file: Option<PathBuf>) -> tauri::Result<WebviewWindow> {
+fn new_window(app: &AppHandle, file: Option<PathBuf>, blank: bool) -> tauri::Result<WebviewWindow> {
     let s = app.state::<AppState>();
     let label = {
         let mut c = s.counter.lock().unwrap();
         *c += 1;
         format!("w{}", *c)
     };
-    s.wins.lock().unwrap().insert(label.clone(), Win { file, ..Default::default() });
+    s.wins.lock().unwrap().insert(label.clone(), Win { file, blank, ..Default::default() });
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("PDF Werkbank")
         .inner_size(1320.0, 900.0)
@@ -95,7 +97,7 @@ fn open_in_app(app: &AppHandle, path: PathBuf) {
             }
         }
         None => {
-            let _ = new_window(app, Some(path));
+            let _ = new_window(app, Some(path), false);
         }
     }
 }
@@ -126,6 +128,7 @@ fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[derive(Serialize)]
 struct Initial {
     file: Option<String>,
+    blank: bool,
     error: Option<String>,
     stamp_dir: String,
     settings: Value,
@@ -136,14 +139,15 @@ struct Initial {
 
 #[tauri::command]
 fn initial(app: AppHandle, window: Window, s: St) -> Initial {
-    let file = {
+    let (file, blank) = {
         let mut wins = s.wins.lock().unwrap();
         let w = wins.entry(window.label().to_string()).or_default();
         w.ready = true;
-        w.file.as_ref().map(|p| p.to_string_lossy().to_string())
+        (w.file.as_ref().map(|p| p.to_string_lossy().to_string()), std::mem::take(&mut w.blank))
     };
     Initial {
         file,
+        blank,
         error: s.pdf_error.clone(),
         stamp_dir: stamp_dir(&app, &s).to_string_lossy().to_string(),
         settings: s.settings.lock().unwrap().clone(),
@@ -184,8 +188,29 @@ async fn doc_open(window: Window, s: St<'_>, path: String) -> Result<Opened, Str
 }
 
 #[tauri::command]
-async fn render(s: St<'_>, doc: u32, page: i32, width: i32) -> Result<Response, String> {
-    Ok(Response::new(worker(&s)?.render(doc, page, width).await?))
+async fn render(s: St<'_>, doc: u32, page: i32, width: i32, rot: Option<i32>) -> Result<Response, String> {
+    Ok(Response::new(worker(&s)?.render(doc, page, width, rot.unwrap_or(0)).await?))
+}
+
+/// Neues, leeres Dokument (A4) – wird beim ersten Speichern per „Speichern unter“ abgelegt
+#[tauri::command]
+async fn doc_new(window: Window, s: St<'_>) -> Result<Opened, String> {
+    let w = worker(&s)?;
+    let bytes = w.blank(595.0, 842.0).await?;
+    let info = w.open(bytes).await?;
+    let old = {
+        let mut wins = s.wins.lock().unwrap();
+        let win = wins.entry(window.label().to_string()).or_default();
+        win.file = None;
+        win.dirty = false;
+        win.doc.replace(info.doc)
+    };
+    if let Some(o) = old {
+        w.close(o);
+    }
+    let name = "Neues Dokument.pdf".to_string();
+    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    Ok(Opened { doc: info.doc, name, path: String::new(), pages: info.pages, signed: false })
 }
 
 #[derive(Serialize)]
@@ -196,15 +221,15 @@ struct SaveResult {
 }
 
 #[tauri::command]
-async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, save_as: bool) -> Result<Option<SaveResult>, String> {
+async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, save_as: bool) -> Result<Option<SaveResult>, String> {
     let (doc, file) = {
         let wins = s.wins.lock().unwrap();
         let w = wins.get(window.label()).ok_or("Fenster unbekannt")?;
         (w.doc.ok_or("Kein Dokument geöffnet")?, w.file.clone())
     };
-    let saved = worker(&s)?.save(doc, anns).await?;
+    let saved = worker(&s)?.save(doc, layout, anns).await?;
     let target = if save_as || file.is_none() {
-        let mut d = app.dialog().file().add_filter("PDF", &["pdf"]);
+        let mut d = app.dialog().file().add_filter("PDF", &["pdf"]).set_file_name("Neues Dokument.pdf");
         if let Some(f) = &file {
             if let Some(n) = f.file_name() {
                 d = d.set_file_name(n.to_string_lossy());
@@ -245,8 +270,9 @@ async fn open_dialog(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn open_new_window(app: AppHandle, path: String) -> Result<(), String> {
-    new_window(&app, Some(PathBuf::from(path))).map(|_| ()).map_err(|e| e.to_string())
+fn open_new_window(app: AppHandle, path: Option<String>) -> Result<(), String> {
+    let path_is_none = path.is_none();
+    new_window(&app, path.map(PathBuf::from), path_is_none).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -388,7 +414,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            initial, doc_open, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
+            initial, doc_open, doc_new, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
             stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done
         ])
         .setup(move |app| {
@@ -419,7 +445,7 @@ pub fn run() {
                 counter: Mutex::new(0),
             });
             if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
-                new_window(&handle, pdf_from_args())?;
+                new_window(&handle, pdf_from_args(), false)?;
             } else {
                 // macOS: kurz warten, ob die Datei per „Öffnen mit“ kommt
                 let h = handle.clone();
@@ -428,7 +454,7 @@ pub fn run() {
                     let h2 = h.clone();
                     let _ = h.run_on_main_thread(move || {
                         if h2.webview_windows().is_empty() {
-                            let _ = new_window(&h2, None);
+                            let _ = new_window(&h2, None, false);
                         }
                     });
                 });

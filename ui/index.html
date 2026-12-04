@@ -10,7 +10,29 @@
 <header>
  <span class="brand">PDF Werkbank</span>
  <span class="doc" id="docName"></span>
- <button class="btn" id="openBtn" title="PDF öffnen (Strg+O)">Öffnen</button>
+ <div class="menu" id="fileMenu">
+  <button class="btn" aria-haspopup="menu" aria-expanded="false">Datei ▾</button>
+  <div class="pop" role="menu" hidden>
+   <button role="menuitem" data-cmd="new">Neu (leeres PDF)<kbd>Strg+N</kbd></button>
+   <button role="menuitem" data-cmd="open">Öffnen …<kbd>Strg+O</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="save" data-doc>Speichern<kbd>Strg+S</kbd></button>
+   <button role="menuitem" data-cmd="save-as" data-doc>Speichern unter …<kbd>Strg+⇧+S</kbd></button>
+   <button role="menuitem" data-cmd="save-close" data-doc>Speichern &amp; schließen<kbd>Strg+Enter</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
+  </div>
+ </div>
+ <div class="menu" id="pageMenu">
+  <button class="btn" aria-haspopup="menu" aria-expanded="false" data-doc>Seite ▾</button>
+  <div class="pop" role="menu" hidden>
+   <button role="menuitem" data-cmd="page-add" data-doc>Leere Seite danach einfügen</button>
+   <button role="menuitem" data-cmd="page-rot-r" data-doc>Seite rechts drehen<kbd>R</kbd></button>
+   <button role="menuitem" data-cmd="page-rot-l" data-doc>Seite links drehen<kbd>⇧+R</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="page-del" data-doc>Seite löschen</button>
+  </div>
+ </div>
  <div class="grp" role="toolbar" aria-label="Werkzeuge" id="tools">
   <button class="tb" data-t="select" aria-pressed="true" title="Auswählen (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span class="l">Auswählen</span></button>
   <button class="tb" data-t="text" aria-pressed="false" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="l">Text</span></button>
@@ -25,7 +47,7 @@
   <button class="tb" id="zoomIn" title="Vergrößern (Strg +)" aria-label="Vergrößern">+</button>
  </div>
  <span class="sp"></span>
- <button class="btn" id="drawerBtn">Stempel</button>
+ <button class="tb" id="sideBtn" aria-pressed="false" title="Seitenleiste ein-/ausblenden" aria-label="Seitenleiste"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
  <button class="btn" id="saveCloseBtn" title="Speichern und Fenster schließen (Strg+Enter)">Speichern &amp; schließen</button>
  <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>

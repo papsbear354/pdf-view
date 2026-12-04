@@ -33,8 +33,30 @@ pub struct OpenInfo {
 pub enum Ann {
     Text { page: i32, x: f64, y: f64, size: f64, color: String, text: String },
     Img { page: i32, x: f64, y: f64, w: f64, h: f64, png: String },
-    /// Umriss eines Stiftstrichs (Polygon), fertig berechnet von der Oberfläche
-    Ink { page: i32, color: String, outline: Vec<[f64; 2]> },
+    /// Umriss eines Stiftstrichs (Polygon), fertig berechnet von der Oberfläche.
+    /// `opacity` < 1 und `multiply` für Textmarker.
+    Ink {
+        page: i32,
+        color: String,
+        outline: Vec<[f64; 2]>,
+        #[serde(default = "one")]
+        opacity: f64,
+        #[serde(default)]
+        multiply: bool,
+    },
+}
+fn one() -> f64 {
+    1.0
+}
+
+/// Seitenaufbau beim Speichern: Originalseite (mit Zusatzdrehung in Vierteln) oder neue leere Seite
+#[derive(Deserialize, Debug, Clone)]
+pub struct PageSpec {
+    pub orig: Option<i32>,
+    pub w: f64,
+    pub h: f64,
+    #[serde(default)]
+    pub rot: i32,
 }
 
 impl Ann {
@@ -56,8 +78,9 @@ pub struct Saved {
 
 enum Job {
     Open(Vec<u8>, oneshot::Sender<Result<OpenInfo, String>>),
-    Render(u32, i32, i32, oneshot::Sender<Result<Vec<u8>, String>>),
-    Save(u32, Vec<Ann>, oneshot::Sender<Result<Saved, String>>),
+    Render(u32, i32, i32, i32, oneshot::Sender<Result<Vec<u8>, String>>),
+    Save(u32, Option<Vec<PageSpec>>, Vec<Ann>, oneshot::Sender<Result<Saved, String>>),
+    Blank(f64, f64, oneshot::Sender<Result<Vec<u8>, String>>),
     Close(u32),
 }
 
@@ -86,8 +109,9 @@ impl Worker {
                 for job in rx {
                     match job {
                         Job::Open(b, r) => { let _ = r.send(core.open(b)); }
-                        Job::Render(d, p, w, r) => { let _ = r.send(core.render(d, p, w)); }
-                        Job::Save(d, a, r) => { let _ = r.send(core.save(d, &a)); }
+                        Job::Render(d, p, w, rot, r) => { let _ = r.send(core.render(d, p, w, rot)); }
+                        Job::Save(d, l, a, r) => { let _ = r.send(core.save(d, l.as_deref(), &a)); }
+                        Job::Blank(w, h, r) => { let _ = r.send(core.blank(w, h)); }
                         Job::Close(d) => core.close(d),
                     }
                 }
@@ -105,11 +129,14 @@ impl Worker {
     pub async fn open(&self, bytes: Vec<u8>) -> Result<OpenInfo, String> {
         self.ask(|r| Job::Open(bytes, r)).await
     }
-    pub async fn render(&self, doc: u32, page: i32, width: i32) -> Result<Vec<u8>, String> {
-        self.ask(|r| Job::Render(doc, page, width, r)).await
+    pub async fn render(&self, doc: u32, page: i32, width: i32, rot: i32) -> Result<Vec<u8>, String> {
+        self.ask(|r| Job::Render(doc, page, width, rot, r)).await
     }
-    pub async fn save(&self, doc: u32, anns: Vec<Ann>) -> Result<Saved, String> {
-        self.ask(|r| Job::Save(doc, anns, r)).await
+    pub async fn save(&self, doc: u32, layout: Option<Vec<PageSpec>>, anns: Vec<Ann>) -> Result<Saved, String> {
+        self.ask(|r| Job::Save(doc, layout, anns, r)).await
+    }
+    pub async fn blank(&self, w: f64, h: f64) -> Result<Vec<u8>, String> {
+        self.ask(|r| Job::Blank(w, h, r)).await
     }
     pub fn close(&self, doc: u32) {
         let _ = self.tx.send(Job::Close(doc));
@@ -174,8 +201,21 @@ impl<'a> Core<'a> {
         }
     }
 
-    /// Seite als JPEG in der gewünschten Pixelbreite
-    pub fn render(&mut self, id: u32, index: i32, width: i32) -> Result<Vec<u8>, String> {
+    /// Leeres PDF mit einer Seite (Maße in Punkt)
+    pub fn blank(&self, w: f64, h: f64) -> Result<Vec<u8>, String> {
+        let l = self.lib;
+        unsafe {
+            let d = l.FPDF_CreateNewDocument();
+            let p = l.FPDFPage_New(d, 0, w, h);
+            l.FPDF_ClosePage(p);
+            let r = save_doc(l, d, 0);
+            l.FPDF_CloseDocument(d);
+            r
+        }
+    }
+
+    /// Seite als JPEG in der gewünschten Pixelbreite, optional um `rot` Viertel im Uhrzeigersinn gedreht
+    pub fn render(&mut self, id: u32, index: i32, width: i32, rot: i32) -> Result<Vec<u8>, String> {
         let l = self.lib;
         let d = self.docs.get(&id).ok_or("Dokument nicht geöffnet")?;
         unsafe {
@@ -183,7 +223,11 @@ impl<'a> Core<'a> {
             if page.is_null() {
                 return Err("Seite nicht gefunden".into());
             }
-            let (pw, ph) = (l.FPDF_GetPageWidthF(page), l.FPDF_GetPageHeightF(page));
+            let rot = rot.rem_euclid(4);
+            let (mut pw, mut ph) = (l.FPDF_GetPageWidthF(page), l.FPDF_GetPageHeightF(page));
+            if rot % 2 == 1 {
+                std::mem::swap(&mut pw, &mut ph);
+            }
             let w = width.clamp(16, 8000);
             let h = ((w as f32) * ph / pw).round().clamp(16.0, 12000.0) as i32;
             let bmp = l.FPDFBitmap_CreateEx(w, h, BITMAP_BGRA, std::ptr::null_mut(), 0);
@@ -192,7 +236,7 @@ impl<'a> Core<'a> {
                 return Err("Zu wenig Speicher zum Anzeigen".into());
             }
             l.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFF_FFFF);
-            l.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);
+            l.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, rot, FPDF_ANNOT);
             let stride = l.FPDFBitmap_GetStride(bmp) as usize;
             let buf = std::slice::from_raw_parts(l.FPDFBitmap_GetBuffer(bmp) as *const u8, stride * h as usize);
             let mut rgb = Vec::with_capacity((w * h * 3) as usize);
@@ -214,28 +258,28 @@ impl<'a> Core<'a> {
 
     /// Legt die Anmerkungen fest ins PDF. Zuerst inkrementell (Original bleibt Byte für Byte
     /// erhalten, digitale Signaturen bleiben gültig); klappt das nicht, wird komplett neu geschrieben.
-    pub fn save(&mut self, id: u32, anns: &[Ann]) -> Result<Saved, String> {
+    pub fn save(&mut self, id: u32, layout: Option<&[PageSpec]>, anns: &[Ann]) -> Result<Saved, String> {
         let bytes = self.docs.get(&id).ok_or("Dokument nicht geöffnet")?.bytes.clone();
-        let (inc, counts) = self.apply_and_save(&bytes, anns, FPDF_INCREMENTAL)?;
-        if inc.starts_with(&bytes) && self.check(&inc, &counts) {
+        let (inc, counts, pages) = self.apply_and_save(&bytes, layout, anns, FPDF_INCREMENTAL)?;
+        if inc.starts_with(&bytes) && self.check(&inc, &counts, pages) {
             return Ok(Saved { bytes: inc, incremental: true });
         }
-        let (full, counts) = self.apply_and_save(&bytes, anns, FPDF_NO_INCREMENTAL)?;
-        if !self.check(&full, &counts) {
+        let (full, counts, pages) = self.apply_and_save(&bytes, layout, anns, FPDF_NO_INCREMENTAL)?;
+        if !self.check(&full, &counts, pages) {
             return Err("Die Änderungen ließen sich nicht sauber ins PDF schreiben.".into());
         }
         Ok(Saved { bytes: full, incremental: false })
     }
 
     /// Prüft, ob in der gespeicherten Datei auf jeder Seite die erwartete Objektanzahl steht
-    fn check(&self, out: &[u8], counts: &HashMap<i32, c_int>) -> bool {
+    fn check(&self, out: &[u8], counts: &HashMap<i32, c_int>, pages: c_int) -> bool {
         let l = self.lib;
         unsafe {
             let d = l.FPDF_LoadMemDocument64(out, None);
             if d.is_null() {
                 return false;
             }
-            let mut ok = true;
+            let mut ok = l.FPDF_GetPageCount(d) == pages;
             for (&i, &want) in counts {
                 let p = l.FPDF_LoadPage(d, i);
                 if p.is_null() || l.FPDFPage_CountObjects(p) != want {
@@ -250,13 +294,19 @@ impl<'a> Core<'a> {
         }
     }
 
-    fn apply_and_save(&self, bytes: &[u8], anns: &[Ann], flags: FPDF_DWORD) -> Result<(Vec<u8>, HashMap<i32, c_int>), String> {
+    fn apply_and_save(&self, bytes: &[u8], layout: Option<&[PageSpec]>, anns: &[Ann], flags: FPDF_DWORD) -> Result<(Vec<u8>, HashMap<i32, c_int>, c_int), String> {
         let l = self.lib;
         let mut counts = HashMap::new();
         unsafe {
             let doc = l.FPDF_LoadMemDocument64(bytes, None);
             if doc.is_null() {
                 return Err("PDF konnte zum Speichern nicht geladen werden".into());
+            }
+            if let Some(lay) = layout {
+                if let Err(e) = apply_layout(l, doc, lay) {
+                    l.FPDF_CloseDocument(doc);
+                    return Err(e);
+                }
             }
             let mut pages: Vec<i32> = anns.iter().map(|a| a.page()).collect();
             pages.sort_unstable();
@@ -276,14 +326,10 @@ impl<'a> Core<'a> {
                 counts.insert(pi, l.FPDFPage_CountObjects(page));
                 l.FPDF_ClosePage(page);
             }
-            let mut w = Writer { fw: FPDF_FILEWRITE { version: 1, WriteBlock: Some(write_block) }, buf: Vec::with_capacity(bytes.len() + 65536) };
-            let ok = l.FPDF_SaveAsCopy(doc, &mut w.fw as *mut FPDF_FILEWRITE, flags);
+            let pages = l.FPDF_GetPageCount(doc);
+            let r = save_doc(l, doc, flags);
             l.FPDF_CloseDocument(doc);
-            if l.is_true(ok) {
-                Ok((w.buf, counts))
-            } else {
-                Err("PDFium konnte nicht speichern".into())
-            }
+            r.map(|b| (b, counts, pages))
         }
     }
 
@@ -335,7 +381,7 @@ impl<'a> Core<'a> {
                 l.FPDFPage_InsertObject(page, obj);
                 Ok(())
             }
-            Ann::Ink { color, outline, .. } => {
+            Ann::Ink { color, outline, opacity, multiply, .. } => {
                 if outline.len() < 3 {
                     return Ok(());
                 }
@@ -347,12 +393,58 @@ impl<'a> Core<'a> {
                     l.FPDFPath_LineTo(obj, px as f32, py as f32);
                 }
                 l.FPDFPath_Close(obj);
-                l.FPDFPageObj_SetFillColor(obj, r, gg, b, 255);
+                l.FPDFPageObj_SetFillColor(obj, r, gg, b, (opacity.clamp(0.05, 1.0) * 255.0).round() as u32);
+                if *multiply {
+                    l.FPDFPageObj_SetBlendMode(obj, "Multiply");
+                }
                 l.FPDFPath_SetDrawMode(obj, FILLMODE_WINDING, 0);
                 l.FPDFPage_InsertObject(page, obj);
                 Ok(())
             }
         }
+    }
+}
+
+/// Seiten löschen, leere Seiten einfügen, Seiten drehen – Reihenfolge der Originalseiten bleibt
+unsafe fn apply_layout(l: &dyn PdfiumLibraryBindings, doc: FPDF_DOCUMENT, lay: &[PageSpec]) -> Result<(), String> {
+    let origs: Vec<i32> = lay.iter().filter_map(|p| p.orig).collect();
+    if origs.windows(2).any(|w| w[0] >= w[1]) {
+        return Err("Seitenreihenfolge wird noch nicht unterstützt".into());
+    }
+    let n = l.FPDF_GetPageCount(doc);
+    for i in (0..n).rev() {
+        if !origs.contains(&i) {
+            l.FPDFPage_Delete(doc, i);
+        }
+    }
+    for (idx, p) in lay.iter().enumerate() {
+        if p.orig.is_none() {
+            let pg = l.FPDFPage_New(doc, idx as c_int, p.w, p.h);
+            if pg.is_null() {
+                return Err("Seite konnte nicht eingefügt werden".into());
+            }
+            l.FPDF_ClosePage(pg);
+        }
+    }
+    for (idx, p) in lay.iter().enumerate() {
+        if p.orig.is_some() && p.rot.rem_euclid(4) != 0 {
+            let pg = l.FPDF_LoadPage(doc, idx as c_int);
+            if !pg.is_null() {
+                l.FPDFPage_SetRotation(pg, (l.FPDFPage_GetRotation(pg) + p.rot).rem_euclid(4));
+                l.FPDF_ClosePage(pg);
+            }
+        }
+    }
+    Ok(())
+}
+
+unsafe fn save_doc(l: &dyn PdfiumLibraryBindings, doc: FPDF_DOCUMENT, flags: FPDF_DWORD) -> Result<Vec<u8>, String> {
+    let mut w = Writer { fw: FPDF_FILEWRITE { version: 1, WriteBlock: Some(write_block) }, buf: Vec::new() };
+    let ok = l.FPDF_SaveAsCopy(doc, &mut w.fw as *mut FPDF_FILEWRITE, flags);
+    if l.is_true(ok) {
+        Ok(w.buf)
+    } else {
+        Err("PDFium konnte nicht speichern".into())
     }
 }
 
@@ -467,11 +559,12 @@ mod tests {
         let anns = vec![
             Ann::Text { page: 0, x: 60.0, y: 60.0, size: 18.0, color: "#c62828".into(), text: "Prüfung äöü ß € – Zeile 1\nZeile 2".into() },
             Ann::Img { page: 0, x: 320.0, y: 700.0, w: 200.0, h: 80.0, png: png.clone() },
-            Ann::Ink { page: 0, color: "#1f3a93".into(), outline: outline(150.0, 400.0) },
+            Ann::Ink { page: 0, color: "#1f3a93".into(), outline: outline(150.0, 400.0), opacity: 1.0, multiply: false },
+            Ann::Ink { page: 0, color: "#ffd400".into(), outline: outline(110.0, 72.0).iter().map(|p| [p[0] * 1.0 + 40.0, p[1]]).collect(), opacity: 0.45, multiply: true },
             Ann::Text { page: 1, x: 40.0, y: 40.0, size: 20.0, color: "#111111".into(), text: "Oben links auf der Querseite".into() },
             Ann::Img { page: 1, x: 600.0, y: 480.0, w: 200.0, h: 80.0, png },
         ];
-        let saved = core.save(info.doc, &anns).unwrap();
+        let saved = core.save(info.doc, None, &anns).unwrap();
         println!("inkrementell: {}, {} → {} Bytes", saved.incremental, src.len(), saved.bytes.len());
         assert!(saved.bytes.len() > src.len());
 
@@ -479,10 +572,31 @@ mod tests {
         let out = core.open(saved.bytes).unwrap();
         let tmp = std::env::temp_dir();
         for i in 0..2 {
-            let jpg = core.render(out.doc, i, 900).unwrap();
+            let jpg = core.render(out.doc, i, 900, 0).unwrap();
             let p = tmp.join(format!("werkbank-test-seite{}.jpg", i + 1));
             std::fs::write(&p, jpg).unwrap();
             println!("Vorschau: {}", p.display());
         }
+
+        // Seitenaufbau: Seite 2 löschen, leere Seite davor einfügen, Seite 1 drehen, beschriften
+        let lay = vec![
+            PageSpec { orig: None, w: 595.0, h: 842.0, rot: 0 },
+            PageSpec { orig: Some(0), w: 842.0, h: 595.0, rot: 1 },
+        ];
+        let anns2 = vec![
+            Ann::Text { page: 0, x: 60.0, y: 60.0, size: 22.0, color: "#00875a".into(), text: "Neue leere Seite".into() },
+            Ann::Text { page: 1, x: 40.0, y: 40.0, size: 22.0, color: "#c62828".into(), text: "Gedreht oben links".into() },
+        ];
+        let s2 = core.save(info.doc, Some(&lay), &anns2).unwrap();
+        println!("Layout inkrementell: {}", s2.incremental);
+        let o2 = core.open(s2.bytes).unwrap();
+        assert_eq!(o2.pages.len(), 2);
+        assert!((o2.pages[1].w - 842.0).abs() < 1.0, "Seite 1 ist jetzt quer");
+        for i in 0..2 {
+            let p = tmp.join(format!("werkbank-layout-seite{}.jpg", i + 1));
+            std::fs::write(&p, core.render(o2.doc, i, 700, 0).unwrap()).unwrap();
+            println!("Vorschau: {}", p.display());
+        }
+        assert!(core.blank(595.0, 842.0).unwrap().starts_with(b"%PDF"));
     }
 }

@@ -7,8 +7,12 @@ Ein schlanker PDF-Editor für Windows und Mac: PDFs ansehen, **unterschreiben, s
 - **Stempel & Unterschriften** aus einem Ordner (PNG, JPG, BMP – weißer Hintergrund wird auf Wunsch entfernt, abgelegt wird immer PNG mit Transparenz). Der Ordner kann auf einem Netzlaufwerk liegen, dann haben alle dieselben Stempel.
 - Auf die Seite tippen oder hineinziehen, verschieben, skalieren, „Auf alle Seiten setzen“.
 - **Text** frei auf die Seite setzen, mehrzeilig, Größe und Farbe.
+- **Fünf Stiftarten:** Kuli, Füller, Bleistift, Filzstift und Textmarker (durchscheinend, Schrift bleibt lesbar). Farbe und Stärke merkt sich jede Stiftart.
 - **Stift** mit Druckstufen (Surface-Stift, Wacom, Windows Ink), Radierer – auch die Radierer-Taste am Stift. Option „Nur der Stift schreibt“, damit der Handballen nicht malt.
 - **Speichern in dieselbe Datei**, ohne Umbenennen oder Ersetzen. Wenn möglich **inkrementell**: Das Original bleibt Byte für Byte erhalten, die Änderungen werden angehängt. Digital signierte PDFs bleiben dadurch für den signierten Stand gültig.
+- **Datei-Menü:** Neu (leeres A4-PDF), Öffnen, Speichern, Speichern unter, Speichern & schließen.
+- **Seiten-Menü:** leere Seite einfügen, Seite drehen, Seite löschen.
+- Die **Seitenleiste** blendet sich nur ein, wenn sie gebraucht wird (Stift, Text, Stempel oder etwas ausgewählt) – mit dem Knopf oben rechts lässt sie sich dauerhaft anheften.
 - Rückgängig, Zoom (auch Strg + Mausrad / Trackpad), Seitenvorschau, gedrehte Seiten.
 
 ## Installieren
@@ -34,6 +38,10 @@ Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actio
 | Taste | Funktion |
 |---|---|
 | V / T / P / E / S | Auswählen / Text / Stift / Radierer / Stempel |
+| 1–5 (Stift aktiv) | Kuli / Füller / Bleistift / Filzstift / Textmarker |
+| R / Umschalt+R | Aktuelle Seite rechts / links drehen |
+| Strg+N | Neues leeres PDF |
+| Strg+O | Öffnen |
 | Strg+S | Speichern (in dieselbe Datei) |
 | Strg+Umschalt+S | Speichern unter … |
 | Strg+Enter | Speichern & schließen |

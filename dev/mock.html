@@ -8,7 +8,7 @@
 <script>
 // Ersatz für das Rust-Backend: Oberfläche im Browser testen (python3 -m http.server, dann /dev/mock.html)
 const pages=[{w:595,h:842},{w:842,h:595},{w:595,h:842}];
-async function fakePage(i,width){const s=pages[i],c=document.createElement('canvas');c.width=width;c.height=Math.round(width*s.h/s.w);const x=c.getContext('2d'),k=width/s.w;
+async function fakePage(i,width,rot){const s=pages[i],odd=rot%2,c=document.createElement('canvas');c.width=width;c.height=Math.round(width*(odd?s.w/s.h:s.h/s.w));const x=c.getContext('2d'),k=width/(odd?s.h:s.w);x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.translate(c.width/2,c.height/2);x.rotate(rot*Math.PI/2);x.translate(-s.w*k/2,-s.h*k/2);
 x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.fillStyle='#111';x.font='bold 26px Helvetica';x.fillText(i?'Prüfprotokoll':'Lieferschein',56,96);
 x.font='11px Helvetica';x.fillStyle='#555';x.fillText('Musterbau GmbH · Seite '+(i+1),56,60);
 for(let r=0;r<14;r++){x.fillStyle=r%2?'#f1f1f1':'#fafafa';x.fillRect(56,150+r*24,s.w-112,22);x.fillStyle='#333';x.fillText('Position '+(r+1)+'   Kantteil nach Zeichnung 44'+r,64,165+r*24)}
@@ -18,10 +18,12 @@ let st=[];
 window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
  case 'initial':return{file:'/Beispiel/Lieferschein-2026-1184.pdf',stamp_dir:'/Users/beispiel/Stempel',settings:{},platform:'macos',selftest:false};
  case 'doc_open':return{doc:1,name:'Lieferschein-2026-1184.pdf',path:a.path,pages,signed:false};
- case 'render':return fakePage(a.page,a.width);
+ case 'render':return fakePage(a.page,a.width,a.rot||0);
+ case 'doc_new':return{doc:2,name:'Neues Dokument.pdf',path:null,pages:[{w:595,h:842}],signed:false};
+ case 'open_new_window':console.log('neues Fenster',a);return null;
  case 'stamps_list':return st;
  case 'stamp_add':st.push({id:a.name+'.png',name:a.name,src:a.png});return a.name+'.png';
- case 'doc_save':return{name:'Lieferschein-2026-1184.pdf',path:'x',incremental:true};
+ case 'doc_save':window.lastSave=a;console.log('save',a);return{name:'Lieferschein-2026-1184.pdf',path:'x',incremental:true};
  default:return null}}},
  webviewWindow:{getCurrentWebviewWindow:()=>({listen:async()=>()=>{},onDragDropEvent:async()=>()=>{},close(){}})}};
 // Beispiel-Unterschrift
@@ -32,7 +34,29 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
 <header>
  <span class="brand">PDF Werkbank</span>
  <span class="doc" id="docName"></span>
- <button class="btn" id="openBtn" title="PDF öffnen (Strg+O)">Öffnen</button>
+ <div class="menu" id="fileMenu">
+  <button class="btn" aria-haspopup="menu" aria-expanded="false">Datei ▾</button>
+  <div class="pop" role="menu" hidden>
+   <button role="menuitem" data-cmd="new">Neu (leeres PDF)<kbd>Strg+N</kbd></button>
+   <button role="menuitem" data-cmd="open">Öffnen …<kbd>Strg+O</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="save" data-doc>Speichern<kbd>Strg+S</kbd></button>
+   <button role="menuitem" data-cmd="save-as" data-doc>Speichern unter …<kbd>Strg+⇧+S</kbd></button>
+   <button role="menuitem" data-cmd="save-close" data-doc>Speichern &amp; schließen<kbd>Strg+Enter</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
+  </div>
+ </div>
+ <div class="menu" id="pageMenu">
+  <button class="btn" aria-haspopup="menu" aria-expanded="false" data-doc>Seite ▾</button>
+  <div class="pop" role="menu" hidden>
+   <button role="menuitem" data-cmd="page-add" data-doc>Leere Seite danach einfügen</button>
+   <button role="menuitem" data-cmd="page-rot-r" data-doc>Seite rechts drehen<kbd>R</kbd></button>
+   <button role="menuitem" data-cmd="page-rot-l" data-doc>Seite links drehen<kbd>⇧+R</kbd></button>
+   <hr>
+   <button role="menuitem" data-cmd="page-del" data-doc>Seite löschen</button>
+  </div>
+ </div>
  <div class="grp" role="toolbar" aria-label="Werkzeuge" id="tools">
   <button class="tb" data-t="select" aria-pressed="true" title="Auswählen (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span class="l">Auswählen</span></button>
   <button class="tb" data-t="text" aria-pressed="false" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="l">Text</span></button>
@@ -47,7 +71,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
   <button class="tb" id="zoomIn" title="Vergrößern (Strg +)" aria-label="Vergrößern">+</button>
  </div>
  <span class="sp"></span>
- <button class="btn" id="drawerBtn">Stempel</button>
+ <button class="tb" id="sideBtn" aria-pressed="false" title="Seitenleiste ein-/ausblenden" aria-label="Seitenleiste"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
  <button class="btn" id="saveCloseBtn" title="Speichern und Fenster schließen (Strg+Enter)">Speichern &amp; schließen</button>
  <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
