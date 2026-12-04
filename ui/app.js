@@ -559,7 +559,7 @@ function side() {
   document.body.classList.toggle('side-open', sideWanted());
   $('#sideBtn').setAttribute('aria-pressed', pinned);
   const a = sel && find(sel), P = $('#props'); let h = '';
-  document.body.classList.toggle('stamps-on', pinned || tool === 'stamp' || (a && a.type === 'img'));
+  document.body.classList.toggle('stamps-on', tool === 'stamp' || (a && a.type === 'img'));
   const sw = (list, cur, attr) => list.map(c => `<button class="sw" style="background:${c}" data-${attr}="${c}" aria-pressed="${cur === c}" aria-label="Farbe ${c}"></button>`).join('');
   if (a && a.type === 'ink') {
     h = `<h2>${esc((PENS[a.kind] || PENS.fueller).name)}-Strich</h2><div class="row">${sw(a.multiply ? MARKER_COLORS : COLORS, a.color, 'pc')}</div><div class="row"><label>Stärke <input type="range" id="penW" min="0.4" max="${a.multiply ? 20 : 6}" step="0.1" value="${a.w}"></label></div><div class="row"><button class="btn" id="delBtn">Löschen</button></div>`;
