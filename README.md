@@ -38,6 +38,10 @@ Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actio
 2. Unterschreiben, stempeln, schreiben.
 3. **Speichern & schließen** (Strg+Enter). DocuWare übernimmt die geänderte Datei.
 
+### Updates
+
+Die App sucht beim Start (höchstens alle 6 Stunden) nach einer neuen Version und zeigt oben einen Hinweis mit „Jetzt aktualisieren“. Von Hand: **Datei → Nach Updates suchen**. Updates sind signiert; die App installiert nur, was mit dem Projektschlüssel unterschrieben ist.
+
 ## Tastenkürzel
 
 | Taste | Funktion |
@@ -83,6 +87,15 @@ Ende-zu-Ende-Selbsttest der fertigen App (öffnet, unterschreibt, speichert, pr�
 ```bash
 src-tauri/target/release/pdf-werkbank --selftest pfad/zu/test.pdf
 ```
+
+### Neue Version veröffentlichen
+
+1. Version in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen.
+2. Committen, Tag setzen und pushen: `git tag v0.4.0 && git push origin main v0.4.0`.
+3. GitHub Actions baut alles und legt einen **Release-Entwurf** mit Installern, Update-Dateien und `latest.json` an.
+4. Entwurf auf GitHub prüfen und **„Publish release“** klicken – erst dann sehen die installierten Apps das Update.
+
+Einmalig nötig: Das Repository-Secret `TAURI_SIGNING_PRIVATE_KEY` (Settings → Secrets and variables → Actions) mit dem privaten Update-Schlüssel. Der Schlüssel gehört **nicht** ins Repository; ohne ihn lassen sich keine Updates mehr ausliefern, also sicher aufbewahren.
 
 ## Bekannte Grenzen
 

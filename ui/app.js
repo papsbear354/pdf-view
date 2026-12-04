@@ -613,10 +613,10 @@ document.querySelectorAll('.menu > .btn').forEach(b => b.onclick = e => {
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) closeMenus(); });
 document.querySelectorAll('.pop').forEach(p => p.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) { closeMenus(); command(b.dataset.cmd); } }));
 function command(c) {
-  const needDoc = !['new', 'open', 'close'].includes(c);
+  const needDoc = !['new', 'open', 'close', 'update'].includes(c);
   if (needDoc && !doc.id) return;
   ({ new: newDoc, open: openDialog, save: () => save(), 'save-as': () => save(true), 'save-close': saveClose, close: () => me.close(), import: () => importPdf(), print: printDoc,
-     'page-add': pageAdd, 'page-del': pageDel, 'page-rot-r': () => pageRot(1), 'page-rot-l': () => pageRot(-1) })[c]?.();
+     update: () => checkUpdate(true), 'page-add': pageAdd, 'page-del': pageDel, 'page-rot-r': () => pageRot(1), 'page-rot-l': () => pageRot(-1) })[c]?.();
 }
 
 /* ---------- Speichern & Schließen ---------- */
@@ -703,6 +703,36 @@ addEventListener('keydown', e => {
 });
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (innerWidth < 720) fit(); }, 200); });
 
+/* ---------- Updates ---------- */
+// Prüft still beim Start (höchstens alle 6 Stunden) und auf Wunsch über das Datei-Menü
+async function checkUpdate(manual) {
+  if (init.selftest) return;
+  if (!manual && Date.now() - (+localStorage.updChecked || 0) < 6 * 3600e3) return;
+  localStorage.updChecked = Date.now();
+  if (manual) toast('Suche nach Updates …');
+  try {
+    const u = await inv('update_check');
+    if (!u) { if (manual) toast(`PDF Werkbank ${init.version} ist aktuell`); return; }
+    if (!manual && localStorage.updSkip === u.version) return;
+    $('#updText').textContent = `PDF Werkbank ${u.version} ist verfügbar (installiert: ${u.current}).` + (u.notes ? ' ' + u.notes.split('\n')[0].slice(0, 140) : '');
+    $('#updBar').hidden = false;
+    $('#updLater').onclick = () => { $('#updBar').hidden = true; localStorage.updSkip = u.version; };
+    $('#updGo').onclick = installUpdate;
+  } catch (e) { if (manual) toast(String(e), 6000); else console.warn(e); }
+}
+async function installUpdate() {
+  if (dirty && !(await save())) { toast('Erst speichern, dann aktualisieren'); return; }
+  $('#updGo').disabled = $('#updLater').disabled = true;
+  $('#updText').textContent = 'Update wird geladen …';
+  const off = await me.listen('update-progress', e => {
+    const { got, total } = e.payload;
+    $('#updText').textContent = total ? `Update wird geladen … ${Math.round(got / total * 100)} %` : `Update wird geladen … ${(got / 1e6).toFixed(1)} MB`;
+  });
+  try { await inv('update_install'); }
+  catch (e) { toast(String(e), 7000); $('#updText').textContent = 'Update fehlgeschlagen.'; $('#updGo').disabled = $('#updLater').disabled = false; }
+  finally { off(); }
+}
+
 /* ---------- Selbsttest (Start mit --selftest datei.pdf) ---------- */
 async function selftest() {
   const r = { ok: false };
@@ -747,6 +777,8 @@ async function selftest() {
   side(); status();
   await loadStamps();
   drawRecent();
+  $('#verLbl').textContent = init.version ? 'v' + init.version : '';
+  setTimeout(() => checkUpdate(false), 4000);
   if (init.file) await openPath(init.file);
   else if (init.blank) await newDoc();
   if (init.selftest) selftest();

@@ -24,6 +24,7 @@
    <button role="menuitem" data-cmd="import" data-doc>PDF einfügen (nach aktueller Seite) …</button>
    <button role="menuitem" data-cmd="print" data-doc>Drucken …<kbd>Strg+P</kbd></button>
    <hr>
+   <button role="menuitem" data-cmd="update">Nach Updates suchen<kbd id="verLbl"></kbd></button>
    <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
   </div>
  </div>
@@ -59,6 +60,7 @@
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
 </header>
 <div class="banner" id="banner" hidden></div>
+<div class="banner upd" id="updBar" hidden><span id="updText"></span><button class="btn sm pri" id="updGo">Jetzt aktualisieren</button><button class="btn sm" id="updLater">Später</button></div>
 <main>
  <nav id="thumbs" aria-label="Seiten"></nav>
  <div id="view">

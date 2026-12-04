@@ -499,6 +499,44 @@ async fn selftest_done(app: AppHandle, s: St<'_>, result: Value, path: Option<St
     Ok(())
 }
 
+/* ---------- Updates (über GitHub-Releases, signiert) ---------- */
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: Option<String>,
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?;
+    Ok(u.map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone() }))
+}
+
+/// Lädt das Update, prüft die Signatur, installiert und startet neu
+#[tauri::command]
+async fn update_install(app: AppHandle, window: Window, s: St<'_>) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if s.wins.lock().unwrap().values().any(|w| w.dirty) {
+        return Err("Bitte zuerst alle geöffneten Dokumente speichern oder schließen.".into());
+    }
+    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("Kein Update verfügbar")?;
+    let mut got: u64 = 0;
+    let label = window.label().to_string();
+    u.download_and_install(
+        |chunk, total| {
+            got += chunk as u64;
+            let _ = window.emit_to(&label, "update-progress", json!({ "got": got, "total": total }));
+        },
+        || {},
+    )
+    .await
+    .map_err(|e| format!("Update fehlgeschlagen: {e}"))?;
+    app.restart();
+}
+
 /* ---------- Start ---------- */
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -507,9 +545,10 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             initial, doc_open, doc_new, doc_import, fields, print_prepare, print_now, doc_close, recent_list, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
-            stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done
+            stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done, update_check, update_install
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

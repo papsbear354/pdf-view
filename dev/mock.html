@@ -24,6 +24,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
  case 'recent_list':return[{path:'/Beispiel/Lieferschein-2026-1184.pdf',name:'Lieferschein-2026-1184.pdf'},{path:'/Beispiel/Pruefprotokoll.pdf',name:'Pruefprotokoll.pdf'}];
  case 'print_prepare':window.lastPrint=a;return{doc:1,pages};
  case 'print_now':console.log('print');return null;
+ case 'update_check':return null;
  case 'doc_new':return{doc:2,name:'Neues Dokument.pdf',path:null,pages:[{w:595,h:842}],signed:false};
  case 'open_new_window':console.log('neues Fenster',a);return null;
  case 'stamps_list':return st;
@@ -53,6 +54,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
    <button role="menuitem" data-cmd="import" data-doc>PDF einfügen (nach aktueller Seite) …</button>
    <button role="menuitem" data-cmd="print" data-doc>Drucken …<kbd>Strg+P</kbd></button>
    <hr>
+   <button role="menuitem" data-cmd="update">Nach Updates suchen<kbd id="verLbl"></kbd></button>
    <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
   </div>
  </div>
@@ -88,6 +90,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
 </header>
 <div class="banner" id="banner" hidden></div>
+<div class="banner upd" id="updBar" hidden><span id="updText"></span><button class="btn sm pri" id="updGo">Jetzt aktualisieren</button><button class="btn sm" id="updLater">Später</button></div>
 <main>
  <nav id="thumbs" aria-label="Seiten"></nav>
  <div id="view">

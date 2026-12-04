@@ -150,3 +150,6 @@ body.t-shape .ov{cursor:crosshair;touch-action:none}
  .pp:last-child{break-after:auto;page-break-after:auto}
  .pp img{max-width:100%;max-height:100%;object-fit:contain}
 }
+.banner.upd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:light-dark(#e3f6ee,#0c2a1e)}
+.banner.upd[hidden]{display:none}
+.banner.upd span{flex:1}
