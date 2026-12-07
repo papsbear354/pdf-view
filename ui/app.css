@@ -52,7 +52,6 @@ svg.ink.sel path{filter:drop-shadow(0 0 2px #00a86b)}
 aside{overflow:auto;border-left:1px solid var(--line);background:var(--bg)}
 aside section{padding:16px;border-bottom:1px solid var(--line)}
 aside h2{font-size:14px;margin:0 0 10px;font-weight:600}
-.drawer{background:var(--pink)}
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .cards .none{grid-column:1/-1;color:var(--muted);font-size:13px;margin:0}
 .card{position:relative;border:1.5px solid transparent;border-radius:9px;padding:6px;cursor:grab;background:var(--bg);font-size:12px;touch-action:none}

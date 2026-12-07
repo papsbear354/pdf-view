@@ -44,7 +44,7 @@ let init = {}, stamps = [], pinned = false, penOnly = false;
 const srcs = {};
 const pen = { kind: 'kuli', set: {} }, txt = { size: 12, color: '#111111' };
 const shape = { kind: 'arrow', color: '#c62828', w: 2 };
-const dateSt = { title: 'GEPRÜFT', name: '', color: '#c62828' };
+const dateSt = { title: 'GEPRÜFT', name: '', color: '#c62828', off: false };
 // Formularfelder: geladen je Originalseite+Drehung, geänderte Werte je Originalseite+Feld
 let fieldCache = {}, fv = {};
 const penOf = k => ({ ...PENS[k], ...(pen.set[k] || {}) });
@@ -97,17 +97,20 @@ async function loadStamps() {
     stamps = await Promise.all(list.map(async s => { const i = await loadImg(s.src); srcs[s.id] = s.src; return { ...s, w: i.width, h: i.height }; }));
   } catch (e) { stamps = []; toast(String(e)); }
   const d = dateStampImage(); srcs.__date = d.src;
-  stamps.unshift({ id: '__date', name: 'Datumsstempel (heute)', src: d.src, w: d.w, h: d.h, special: true });
+  if (!dateSt.off) stamps.unshift({ id: '__date', name: 'Datumsstempel (heute)', src: d.src, w: d.w, h: d.h, special: true });
   if (armed && !stamps.some(s => s.id === armed)) armed = null;
   drawCards();
 }
 function drawCards() {
   $('#cards').innerHTML = stamps.length
-    ? stamps.map(s => `<div class="card" tabindex="0" role="button" data-s="${esc(s.id)}" aria-pressed="${armed === s.id}"><div class="pv"><img alt="" src="${s.src}"></div><span>${esc(s.name)}</span>${s.special ? '' : `<button class="x" data-del="${esc(s.id)}" title="Aus dem Ordner entfernen (landet im Unterordner „Entfernt“)" aria-label="Entfernen">×</button>`}</div>`).join('')
-      + (stamps.length < 2 ? '<p class="none">Eigene Unterschriften und Stempel: unten als Bild hinzufügen.</p>' : '')
+    ? stamps.map(s => `<div class="card" tabindex="0" role="button" data-s="${esc(s.id)}" aria-pressed="${armed === s.id}"><div class="pv"><img alt="" src="${s.src}"></div><span>${esc(s.name)}</span><button class="x" data-del="${esc(s.id)}" title="${s.special ? 'Datumsstempel ausblenden' : 'Aus dem Ordner entfernen (landet im Unterordner „Entfernt“)'}" aria-label="Entfernen">×</button></div>`).join('')
+      + (stamps.filter(s => !s.special).length < 1 ? '<p class="none">Eigene Unterschriften und Stempel: unten als Bild hinzufügen.</p>' : '')
     : '';
   const ds = $('#dstamp');
-  if (ds && !ds.contains(document.activeElement)) {
+  if (ds && dateSt.off) {
+    ds.innerHTML = '<button class="btn" id="dsOn">Datumsstempel wieder anzeigen</button>';
+    $('#dsOn').onclick = () => { dateSt.off = false; settings({ dateStamp: dateSt }); loadStamps(); };
+  } else if (ds && !ds.contains(document.activeElement)) {
     ds.innerHTML = `<label>Datumsstempel – Zeile 1 <input type="text" id="dsTitle" value="${esc(dateSt.title)}"></label><label>Name (optional) <input type="text" id="dsName" value="${esc(dateSt.name)}" placeholder="z. B. M. Muster"></label><div class="row">${['#c62828', '#1f3a93', '#00875a', '#111111'].map(c => `<button class="sw" style="background:${c}" data-dc="${c}" aria-pressed="${dateSt.color === c}" aria-label="Farbe ${c}"></button>`).join('')}</div>`;
     const upd = () => { dateSt.title = $('#dsTitle').value; dateSt.name = $('#dsName').value; refreshDate(); };
     $('#dsTitle').oninput = upd; $('#dsName').oninput = upd;
@@ -147,6 +150,7 @@ addEventListener('pointerup', e => {
 });
 $('#cards').addEventListener('click', async e => {
   const del = e.target.closest('[data-del]'); if (!del) return;
+  if (del.dataset.del === '__date') { dateSt.off = true; settings({ dateStamp: dateSt }); if (armed === '__date') armed = null; toast('Datumsstempel ausgeblendet – unten wieder einschaltbar'); loadStamps(); return; }
   try { await inv('stamp_remove', { id: del.dataset.del }); toast('Stempel in den Unterordner „Entfernt“ verschoben'); } catch (err) { toast(String(err)); }
   loadStamps();
 });
@@ -568,13 +572,20 @@ function setTool(t) {
 }
 $('#tools').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) setTool(b.dataset.t); });
 const ptOf = (e, pg) => { const r = pg.getBoundingClientRect(); return { x: (e.clientX - r.left) / Z, y: (e.clientY - r.top) / Z }; };
+// Bild-Stempel bleiben vollständig auf der Seite
+function keepOnPage(a) {
+  const p = doc.pages[a.page]; if (!p || a.type !== 'img') return;
+  if (a.w > p.w) { a.h = a.h * p.w / a.w; a.w = p.w; }
+  if (a.h > p.h) { a.w = a.w * p.h / a.h; a.h = p.h; }
+  a.x = Math.max(0, Math.min(p.w - a.w, a.x)); a.y = Math.max(0, Math.min(p.h - a.h, a.y));
+}
 function placeStamp(sid, page, x, y) {
   const s = stamps.find(t => t.id === sid); if (!s || !doc.id) return;
   // Datumsstempel: Bild einfrieren, damit spätere Änderungen nichts Gesetztes verändern
   if (s.special) { sid = '__d' + Date.now().toString(36) + nid; srcs[sid] = s.src; }
   const w = s.special ? Math.min(130, s.w / 4) : s.w >= s.h * 1.8 ? 150 : 90, h = w * s.h / s.w; snap();
   const a = { id: 'a' + nid++, type: 'img', page, sid, x: x - w / 2, y: y - h / 2, w, h };
-  anns.push(a); sel = a.id; setTool('select'); drawAnns(); status();
+  keepOnPage(a); anns.push(a); sel = a.id; setTool('select'); drawAnns(); status();
 }
 function eraseAt(i, p) {
   const r = 5 / Z; let hit = false;
@@ -641,6 +652,7 @@ $('#view').addEventListener('pointermove', e => {
   else if (a.type === 'ink') a.pts = drag.o.pts.map(([x, y, q]) => [x + dx, y + dy, q]);
   else if (a.type === 'shape') Object.assign(a, { x1: drag.o.x1 + dx, y1: drag.o.y1 + dy, x2: drag.o.x2 + dx, y2: drag.o.y2 + dy });
   else { a.x = drag.o.x + dx; a.y = drag.o.y + dy; }
+  keepOnPage(a);
   drawAnns(a.page);
 });
 const endDrag = () => {
