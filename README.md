@@ -4,6 +4,7 @@ Ein schlanker PDF-Editor für Windows und Mac: PDFs ansehen, **unterschreiben, s
 
 ## Was sie kann
 
+- **Mehrere PDFs in Reitern.** Einen Reiter aus dem Fenster ziehen (oder nach unten auf die Seite) – er bekommt ein eigenes Fenster, beide stehen nebeneinander zum Vergleichen. Auf ein anderes Werkbank-Fenster gezogen, wandert er dorthin. Unterschriften, Notizen und Rückgängig gehen mit.
 - **Stempel & Unterschriften** aus einem Ordner (PNG, JPG, BMP – weißer Hintergrund wird auf Wunsch entfernt, abgelegt wird immer PNG mit Transparenz). Der Ordner kann auf einem Netzlaufwerk liegen, dann haben alle dieselben Stempel.
 - Auf die Seite tippen oder hineinziehen, verschieben, skalieren, „Auf alle Seiten setzen“.
 - **Text** frei auf die Seite setzen, mehrzeilig, Größe und Farbe.
@@ -24,8 +25,8 @@ Ein schlanker PDF-Editor für Windows und Mac: PDFs ansehen, **unterschreiben, s
 
 Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actions-Läufe.
 
-- **Windows:** `PDF Werkbank_x.y.z_x64-setup.exe` ausführen. Die App ist (noch) nicht signiert – SmartScreen fragt beim ersten Mal: „Weitere Informationen“ → „Trotzdem ausführen“.
-- **Mac:** `.dmg` öffnen, App in „Programme“ ziehen. Beim ersten Start Rechtsklick → „Öffnen“ (nicht signiert).
+- **Windows:** `PDF-Werkbank_x.y.z_Windows-Setup.exe` ausführen. Die App ist (noch) nicht signiert – SmartScreen fragt beim ersten Mal: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Mac:** Die passende `.dmg` öffnen (Apple-Chip M1/M2/M3/M4 oder Intel), App in „Programme“ ziehen. Die Mac-App ist von Apple notarisiert.
 
 ### Als Standard-PDF-Programm festlegen (für DocuWare)
 
@@ -36,7 +37,7 @@ Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actio
 
 1. In DocuWare auf **Bearbeiten** klicken – das PDF öffnet sich in der Werkbank.
 2. Unterschreiben, stempeln, schreiben.
-3. **Speichern & schließen** (Strg+Enter). DocuWare übernimmt die geänderte Datei.
+3. **Speichern & schließen** (Strg+Enter). DocuWare übernimmt die geänderte Datei. (Sind mehrere Reiter offen, schließt das nur den Reiter – beim letzten Reiter das Fenster.)
 
 ### Updates
 
@@ -56,6 +57,8 @@ Die App sucht beim Start (höchstens alle 6 Stunden) nach einer neuen Version un
 | Strg+S | Speichern (in dieselbe Datei) |
 | Strg+Umschalt+S | Speichern unter … |
 | Strg+Enter | Speichern & schließen |
+| Strg+W | Reiter schließen |
+| Strg+Tab / Strg+Umschalt+Tab | Nächster / vorheriger Reiter |
 | Strg+Z | Rückgängig |
 | Entf | Auswahl löschen |
 | Strg + / − / 0 | Zoom / Seitenbreite |

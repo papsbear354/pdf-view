@@ -24,8 +24,11 @@
    <button role="menuitem" data-cmd="import" data-doc>PDF einfügen (nach aktueller Seite) …</button>
    <button role="menuitem" data-cmd="print" data-doc>Drucken …<kbd>Strg+P</kbd></button>
    <hr>
+   <button role="menuitem" data-cmd="tab-split" data-doc>Reiter in eigenes Fenster (nebeneinander)</button>
+   <button role="menuitem" data-cmd="tab-close" data-doc>Reiter schließen<kbd>Strg+W</kbd></button>
+   <button role="menuitem" data-cmd="close">Fenster schließen</button>
+   <hr>
    <button role="menuitem" data-cmd="update">Nach Updates suchen<kbd id="verLbl"></kbd></button>
-   <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
   </div>
  </div>
  <div class="menu" id="pageMenu">
@@ -59,6 +62,7 @@
  <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
 </header>
+<div id="tabbar"><div id="tabs" role="tablist" aria-label="Geöffnete PDFs"></div><button class="tabadd" id="tabAdd" title="Weiteres PDF öffnen (Strg+O)" aria-label="Weiteres PDF öffnen">+</button></div>
 <div class="banner" id="banner" hidden></div>
 <div class="banner upd" id="updBar" hidden><span id="updText"></span><button class="btn sm pri" id="updGo">Jetzt aktualisieren</button><button class="btn sm" id="updLater">Später</button></div>
 <main>

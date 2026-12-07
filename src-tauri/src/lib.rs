@@ -12,17 +12,41 @@ use tauri::{ipc::Response, AppHandle, Emitter, Manager, RunEvent, State, Webview
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+/// Ein Reiter = ein geöffnetes Dokument (Schlüssel: PDFium-Dokumentnummer)
+struct Tab {
+    doc: u32,
+    name: String,
+    file: Option<PathBuf>,
+    dirty: bool,
+    /// Zusätzlich geöffnete PDFs (angehängte Seiten, Druckfassungen) – werden mit dem Reiter geschlossen
+    extra: Vec<u32>,
+}
+impl Tab {
+    fn docs(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.doc).chain(self.extra.iter().copied())
+    }
+}
+
 #[derive(Default)]
 struct Win {
-    file: Option<PathBuf>,
-    doc: Option<u32>,
-    dirty: bool,
+    tabs: Vec<Tab>,
+    active: Option<u32>,
     force: bool,
     ready: bool,
+    /// Beim Start zu öffnende Datei
+    file: Option<PathBuf>,
     /// Fenster soll mit einem neuen, leeren Dokument starten
     blank: bool,
-    /// Zusätzlich geöffnete PDFs (angehängte Seiten, Druckfassungen) – werden mit dem Fenster geschlossen
-    extra: Vec<u32>,
+    /// Herübergezogener Reiter (Zustand der Oberfläche), den das neue Fenster übernimmt
+    adopt: Option<Value>,
+}
+impl Win {
+    fn tab(&mut self, doc: u32) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.doc == doc)
+    }
+    fn dirty(&self) -> bool {
+        self.tabs.iter().any(|t| t.dirty)
+    }
 }
 
 struct AppState {
@@ -76,44 +100,62 @@ fn save_settings(app: &AppHandle, v: &Value) {
 
 /* ---------- Fenster ---------- */
 
-fn new_window(app: &AppHandle, file: Option<PathBuf>, blank: bool) -> tauri::Result<WebviewWindow> {
+/// Fensterplatz in logischen Pixeln: (x, y, Breite, Höhe)
+type Rect = (f64, f64, f64, f64);
+
+fn new_window(app: &AppHandle, win: Win, place: Option<Rect>) -> tauri::Result<WebviewWindow> {
     let s = app.state::<AppState>();
     let label = {
         let mut c = s.counter.lock().unwrap();
         *c += 1;
         format!("w{}", *c)
     };
-    s.wins.lock().unwrap().insert(label.clone(), Win { file, blank, ..Default::default() });
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+    s.wins.lock().unwrap().insert(label.clone(), win);
+    let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("PDF Werkbank")
-        .inner_size(1320.0, 900.0)
         .min_inner_size(420.0, 400.0)
-        .visible(!s.selftest)
-        .build()
+        .visible(!s.selftest);
+    b = match place {
+        Some((x, y, w, h)) => b.position(x, y).inner_size(w, h),
+        None => b.inner_size(1320.0, 900.0),
+    };
+    b.build()
 }
 
-/// Datei öffnen: in einem leeren Fenster, sonst in einem neuen
-fn open_in_app(app: &AppHandle, path: PathBuf) {
+/// Titel des Fensters = aktiver Reiter
+fn retitle(app: &AppHandle, label: &str) {
     let s = app.state::<AppState>();
-    let target = {
-        let mut wins = s.wins.lock().unwrap();
-        let free = wins.iter_mut().find(|(_, w)| w.file.is_none() && !w.dirty);
-        free.map(|(label, w)| {
-            w.file = Some(path.clone());
-            (label.clone(), w.ready)
+    let t = {
+        let wins = s.wins.lock().unwrap();
+        wins.get(label).and_then(|w| {
+            let a = w.active?;
+            w.tabs.iter().find(|t| t.doc == a).map(|t| (t.name.clone(), t.dirty))
         })
     };
-    match target {
-        Some((label, ready)) => {
-            if let Some(win) = app.get_webview_window(&label) {
-                if ready {
-                    let _ = win.emit_to(&label, "load", path.to_string_lossy().to_string());
-                }
-                let _ = win.set_focus();
-            }
+    let title = match t {
+        Some((n, d)) => format!("{}{n} – PDF Werkbank", if d { "• " } else { "" }),
+        None => "PDF Werkbank".into(),
+    };
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.set_title(&title);
+    }
+}
+
+/// Datei öffnen (macOS „Öffnen mit“): als Reiter im vordersten Fenster, sonst in einem neuen
+fn open_in_app(app: &AppHandle, path: PathBuf) {
+    let s = app.state::<AppState>();
+    let ready: Vec<String> = s.wins.lock().unwrap().iter().filter(|(_, w)| w.ready).map(|(l, _)| l.clone()).collect();
+    let target = ready.iter().find(|l| app.get_webview_window(l).is_some_and(|w| w.is_focused().unwrap_or(false))).or(ready.first()).cloned();
+    match target.and_then(|l| app.get_webview_window(&l)) {
+        Some(win) => {
+            let _ = win.emit_to(win.label(), "load", path.to_string_lossy().to_string());
+            let _ = win.set_focus();
         }
         None => {
-            let _ = new_window(app, Some(path), false);
+            let pending = s.wins.lock().unwrap().iter_mut().find(|(_, w)| !w.ready && w.file.is_none() && w.adopt.is_none()).map(|(_, w)| w.file = Some(path.clone())).is_some();
+            if !pending {
+                let _ = new_window(app, Win { file: Some(path), ..Default::default() }, None);
+            }
         }
     }
 }
@@ -151,16 +193,18 @@ struct Initial {
     platform: &'static str,
     selftest: bool,
     version: String,
+    adopt: Option<Value>,
 }
 
 #[tauri::command]
 fn initial(app: AppHandle, window: Window, s: St) -> Initial {
-    let (file, blank) = {
+    let (file, blank, adopt) = {
         let mut wins = s.wins.lock().unwrap();
         let w = wins.entry(window.label().to_string()).or_default();
         w.ready = true;
-        (w.file.as_ref().map(|p| p.to_string_lossy().to_string()), std::mem::take(&mut w.blank))
+        (w.file.take().map(|p| p.to_string_lossy().to_string()), std::mem::take(&mut w.blank), w.adopt.take())
     };
+    retitle(&app, window.label());
     Initial {
         file,
         blank,
@@ -170,6 +214,7 @@ fn initial(app: AppHandle, window: Window, s: St) -> Initial {
         platform: std::env::consts::OS,
         selftest: s.selftest,
         version: app.package_info().version.to_string(),
+        adopt,
     }
 }
 
@@ -182,20 +227,16 @@ struct Opened {
     signed: bool,
 }
 
-/// Schließt das bisherige Dokument eines Fensters samt Zusatz-PDFs und setzt das neue
-fn replace_doc(s: &AppState, w: &pdf::Worker, label: &str, doc: u32, file: Option<PathBuf>) {
-    let old = {
+/// Neuer Reiter im Fenster, wird aktiv
+fn add_tab(app: &AppHandle, label: &str, doc: u32, name: &str, file: Option<PathBuf>) {
+    let s = app.state::<AppState>();
+    {
         let mut wins = s.wins.lock().unwrap();
         let win = wins.entry(label.to_string()).or_default();
-        win.file = file;
-        win.dirty = false;
-        let mut old = std::mem::take(&mut win.extra);
-        old.extend(win.doc.replace(doc));
-        old
-    };
-    for o in old {
-        w.close(o);
+        win.tabs.push(Tab { doc, name: name.to_string(), file, dirty: false, extra: vec![] });
+        win.active = Some(doc);
     }
+    retitle(app, label);
 }
 
 #[tauri::command]
@@ -204,10 +245,9 @@ async fn doc_open(app: AppHandle, window: Window, s: St<'_>, path: String, passw
     let bytes = std::fs::read(&p).map_err(|e| file_error(&e))?;
     let w = worker(&s)?;
     let info = w.open(bytes, password).await?;
-    replace_doc(&s, w, window.label(), info.doc, Some(p.clone()));
     remember(&app, &s, &p);
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    add_tab(&app, window.label(), info.doc, &name, Some(p.clone()));
     Ok(Opened { doc: info.doc, name, path, pages: info.pages, signed: info.signed })
 }
 
@@ -218,13 +258,12 @@ async fn render(s: St<'_>, doc: u32, page: i32, width: i32, rot: Option<i32>) ->
 
 /// Neues, leeres Dokument (A4) – wird beim ersten Speichern per „Speichern unter“ abgelegt
 #[tauri::command]
-async fn doc_new(window: Window, s: St<'_>) -> Result<Opened, String> {
+async fn doc_new(app: AppHandle, window: Window, s: St<'_>) -> Result<Opened, String> {
     let w = worker(&s)?;
     let bytes = w.blank(595.0, 842.0).await?;
     let info = w.open(bytes, None).await?;
-    replace_doc(&s, w, window.label(), info.doc, None);
     let name = "Neues Dokument.pdf".to_string();
-    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    add_tab(&app, window.label(), info.doc, &name, None);
     Ok(Opened { doc: info.doc, name, path: String::new(), pages: info.pages, signed: false })
 }
 
@@ -237,7 +276,7 @@ struct SaveResult {
 
 /// PDF zum Anhängen öffnen (Dialog, wenn kein Pfad); die Seiten landen beim Speichern im Dokument
 #[tauri::command]
-async fn doc_import(app: AppHandle, window: Window, s: St<'_>, path: Option<String>, password: Option<String>) -> Result<Option<Opened>, String> {
+async fn doc_import(app: AppHandle, window: Window, s: St<'_>, tab: u32, path: Option<String>, password: Option<String>) -> Result<Option<Opened>, String> {
     let p = match path {
         Some(p) => PathBuf::from(p),
         None => {
@@ -250,8 +289,8 @@ async fn doc_import(app: AppHandle, window: Window, s: St<'_>, path: Option<Stri
     };
     let bytes = std::fs::read(&p).map_err(|e| file_error(&e))?;
     let info = worker(&s)?.open(bytes, password).await?;
-    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
-        w.extra.push(info.doc);
+    if let Some(t) = s.wins.lock().unwrap().get_mut(window.label()).and_then(|w| w.tab(tab)) {
+        t.extra.push(info.doc);
     }
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     Ok(Some(Opened { doc: info.doc, name, path: p.to_string_lossy().to_string(), pages: info.pages, signed: info.signed }))
@@ -268,11 +307,10 @@ fn edits(anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<
 
 /// Druckfassung mit allen Änderungen; die Oberfläche zeichnet die Seiten und ruft dann `print_now`
 #[tauri::command]
-async fn print_prepare(window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>) -> Result<Opened, String> {
-    let doc = s.wins.lock().unwrap().get(window.label()).and_then(|w| w.doc).ok_or("Kein Dokument geöffnet")?;
-    let info = worker(&s)?.flatten(doc, edits(anns, layout, forms)).await?;
-    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
-        w.extra.push(info.doc);
+async fn print_prepare(window: Window, s: St<'_>, tab: u32, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>) -> Result<Opened, String> {
+    let info = worker(&s)?.flatten(tab, edits(anns, layout, forms)).await?;
+    if let Some(t) = s.wins.lock().unwrap().get_mut(window.label()).and_then(|w| w.tab(tab)) {
+        t.extra.push(info.doc);
     }
     Ok(Opened { doc: info.doc, name: String::new(), path: String::new(), pages: info.pages, signed: false })
 }
@@ -285,7 +323,9 @@ fn print_now(webview: tauri::Webview) -> Result<(), String> {
 #[tauri::command]
 fn doc_close(window: Window, s: St, doc: u32) {
     if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
-        w.extra.retain(|d| *d != doc);
+        for t in &mut w.tabs {
+            t.extra.retain(|d| *d != doc);
+        }
     }
     if let Some(w) = s.pdf.as_ref() {
         w.close(doc);
@@ -314,11 +354,11 @@ fn recent_list(s: St) -> Vec<Recent> {
 }
 
 #[tauri::command]
-async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>, save_as: bool) -> Result<Option<SaveResult>, String> {
+async fn doc_save(app: AppHandle, window: Window, s: St<'_>, tab: u32, anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>, save_as: bool) -> Result<Option<SaveResult>, String> {
     let (doc, file) = {
-        let wins = s.wins.lock().unwrap();
-        let w = wins.get(window.label()).ok_or("Fenster unbekannt")?;
-        (w.doc.ok_or("Kein Dokument geöffnet")?, w.file.clone())
+        let mut wins = s.wins.lock().unwrap();
+        let t = wins.get_mut(window.label()).and_then(|w| w.tab(tab)).ok_or("Kein Dokument geöffnet")?;
+        (t.doc, t.file.clone())
     };
     let saved = worker(&s)?.save(doc, edits(anns, layout, forms)).await?;
     let target = if save_as || file.is_none() {
@@ -343,16 +383,14 @@ async fn doc_save(app: AppHandle, window: Window, s: St<'_>, anns: Vec<pdf::Ann>
     } else {
         std::fs::write(&target, &saved.bytes).map_err(|e| file_error(&e))?;
     }
-    {
-        let mut wins = s.wins.lock().unwrap();
-        if let Some(w) = wins.get_mut(window.label()) {
-            w.file = Some(target.clone());
-            w.dirty = false;
-        }
-    }
     remember(&app, &s, &target);
     let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let _ = window.set_title(&format!("{name} – PDF Werkbank"));
+    if let Some(t) = s.wins.lock().unwrap().get_mut(window.label()).and_then(|w| w.tab(tab)) {
+        t.file = Some(target.clone());
+        t.name = name.clone();
+        t.dirty = false;
+    }
+    retitle(&app, window.label());
     Ok(Some(SaveResult { name, path: target.to_string_lossy().to_string(), incremental: saved.incremental }))
 }
 
@@ -365,18 +403,138 @@ async fn open_dialog(app: AppHandle) -> Result<Option<String>, String> {
 
 #[tauri::command]
 fn open_new_window(app: AppHandle, path: Option<String>) -> Result<(), String> {
-    let path_is_none = path.is_none();
-    new_window(&app, path.map(PathBuf::from), path_is_none).map(|_| ()).map_err(|e| e.to_string())
+    let blank = path.is_none();
+    new_window(&app, Win { file: path.map(PathBuf::from), blank, ..Default::default() }, None).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn set_dirty(window: Window, s: St, dirty: bool) {
-    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
-        w.dirty = dirty;
+fn set_dirty(app: AppHandle, window: Window, s: St, tab: u32, dirty: bool) {
+    if let Some(t) = s.wins.lock().unwrap().get_mut(window.label()).and_then(|w| w.tab(tab)) {
+        t.dirty = dirty;
     }
-    let t = window.title().unwrap_or_default();
-    let t = t.trim_start_matches("• ");
-    let _ = window.set_title(&if dirty { format!("• {t}") } else { t.to_string() });
+    retitle(&app, window.label());
+}
+
+#[tauri::command]
+fn tab_activate(app: AppHandle, window: Window, s: St, tab: u32) {
+    if let Some(w) = s.wins.lock().unwrap().get_mut(window.label()) {
+        if w.tabs.iter().any(|t| t.doc == tab) {
+            w.active = Some(tab);
+        }
+    }
+    retitle(&app, window.label());
+}
+
+/// Reiter schließen: Dokument und seine Zusatz-PDFs freigeben
+#[tauri::command]
+fn tab_close(app: AppHandle, window: Window, s: St, tab: u32) {
+    let docs: Vec<u32> = {
+        let mut wins = s.wins.lock().unwrap();
+        let Some(w) = wins.get_mut(window.label()) else { return };
+        let Some(i) = w.tabs.iter().position(|t| t.doc == tab) else { return };
+        let t = w.tabs.remove(i);
+        if w.active == Some(tab) {
+            w.active = None;
+        }
+        t.docs().collect()
+    };
+    if let Some(wk) = s.pdf.as_ref() {
+        for d in docs {
+            wk.close(d);
+        }
+    }
+    retitle(&app, window.label());
+}
+
+/// Bildschirm-Arbeitsfläche (ohne Dock/Taskleiste) eines Monitors in logischen Pixeln
+fn work_area(m: &tauri::Monitor) -> Rect {
+    let (a, f) = (m.work_area(), m.scale_factor());
+    (a.position.x as f64 / f, a.position.y as f64 / f, a.size.width as f64 / f, a.size.height as f64 / f)
+}
+
+/// Reiter in ein anderes Fenster verschieben: auf das Fenster unter dem Mauszeiger (`drop`),
+/// sonst in ein neues – das dann neben das bisherige gestellt wird, zum Vergleichen.
+#[tauri::command]
+fn tab_move(app: AppHandle, window: Window, s: St, tab: u32, state: Value, drop: bool) -> Result<String, String> {
+    let src = window.label().to_string();
+    let cursor = app.cursor_position().ok();
+    let under = |label: &str| -> bool {
+        let (Some(c), Some(w)) = (cursor, app.get_webview_window(label)) else { return false };
+        if !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+            return false;
+        }
+        let (Ok(p), Ok(sz)) = (w.outer_position(), w.outer_size()) else { return false };
+        c.x >= p.x as f64 && c.x < p.x as f64 + sz.width as f64 && c.y >= p.y as f64 && c.y < p.y as f64 + sz.height as f64
+    };
+    let (target, count) = {
+        let wins = s.wins.lock().unwrap();
+        let target = if drop { wins.iter().filter(|(l, w)| **l != src && w.ready).map(|(l, _)| l.clone()).find(|l| under(l)) } else { None };
+        (target, wins.get(&src).map(|w| w.tabs.len()).unwrap_or(0))
+    };
+    if target.is_none() && count < 2 {
+        return Ok("stay".into());
+    }
+    let t = {
+        let mut wins = s.wins.lock().unwrap();
+        let w = wins.get_mut(&src).ok_or("Fenster unbekannt")?;
+        let i = w.tabs.iter().position(|t| t.doc == tab).ok_or("Reiter unbekannt")?;
+        if w.active == Some(tab) {
+            w.active = None;
+        }
+        w.tabs.remove(i)
+    };
+    if let Some(l) = target {
+        {
+            let mut wins = s.wins.lock().unwrap();
+            let w = wins.get_mut(&l).ok_or("Fenster unbekannt")?;
+            w.tabs.push(t);
+            w.active = Some(tab);
+        }
+        if let Some(w) = app.get_webview_window(&l) {
+            let _ = w.emit_to(&l, "tab-adopt", state);
+            let _ = w.set_focus();
+        }
+        retitle(&app, &l);
+        if count == 1 {
+            if let Some(w) = s.wins.lock().unwrap().get_mut(&src) {
+                w.force = true;
+            }
+            let _ = window.close();
+        } else {
+            retitle(&app, &src);
+        }
+        return Ok("moved".into());
+    }
+    // Neues Fenster: auf dem Monitor des bisherigen nebeneinander, auf einem anderen Monitor bildschirmfüllend
+    let mons = app.available_monitors().unwrap_or_default();
+    let home = window.current_monitor().ok().flatten();
+    let at = cursor.and_then(|c| {
+        mons.iter()
+            .find(|m| {
+                let (p, z) = (m.position(), m.size());
+                c.x >= p.x as f64 && c.x < p.x as f64 + z.width as f64 && c.y >= p.y as f64 && c.y < p.y as f64 + z.height as f64
+            })
+            .cloned()
+    });
+    let other = match (&at, &home) {
+        (Some(a), Some(h)) => a.position() != h.position(),
+        _ => false,
+    };
+    let place = if other {
+        at.as_ref().map(work_area)
+    } else if let Some(h) = &home {
+        let (x, y, w, hgt) = work_area(h);
+        let half = (w / 2.0).floor();
+        let _ = window.unmaximize();
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = window.set_size(tauri::LogicalSize::new(half, hgt - 28.0));
+        Some((x + half, y, w - half, hgt - 28.0))
+    } else {
+        None
+    };
+    new_window(&app, Win { tabs: vec![t], active: Some(tab), adopt: Some(state), ..Default::default() }, place).map_err(|e| e.to_string())?;
+    retitle(&app, &src);
+    Ok("moved".into())
 }
 
 #[tauri::command]
@@ -519,7 +677,7 @@ async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
 #[tauri::command]
 async fn update_install(app: AppHandle, window: Window, s: St<'_>) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    if s.wins.lock().unwrap().values().any(|w| w.dirty) {
+    if s.wins.lock().unwrap().values().any(|w| w.dirty()) {
         return Err("Bitte zuerst alle geöffneten Dokumente speichern oder schließen.".into());
     }
     let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("Kein Update verfügbar")?;
@@ -548,6 +706,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             initial, doc_open, doc_new, doc_import, fields, print_prepare, print_now, doc_close, recent_list, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
+            tab_activate, tab_close, tab_move,
             stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done, update_check, update_install
         ])
         .setup(move |app| {
@@ -578,7 +737,7 @@ pub fn run() {
                 counter: Mutex::new(0),
             });
             if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
-                new_window(&handle, pdf_from_args(), false)?;
+                new_window(&handle, Win { file: pdf_from_args(), ..Default::default() }, None)?;
             } else {
                 // macOS: kurz warten, ob die Datei per „Öffnen mit“ kommt
                 let h = handle.clone();
@@ -587,7 +746,7 @@ pub fn run() {
                     let h2 = h.clone();
                     let _ = h.run_on_main_thread(move || {
                         if h2.webview_windows().is_empty() {
-                            let _ = new_window(&h2, None, false);
+                            let _ = new_window(&h2, Win::default(), None);
                         }
                     });
                 });
@@ -605,7 +764,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let s = window.state::<AppState>();
-                let ask = s.wins.lock().unwrap().get(window.label()).is_some_and(|w| w.dirty && !w.force);
+                let ask = s.wins.lock().unwrap().get(window.label()).is_some_and(|w| w.dirty() && !w.force);
                 if ask {
                     api.prevent_close();
                     let _ = window.emit_to(window.label(), "close-requested", ());
@@ -613,7 +772,7 @@ pub fn run() {
             }
             if let WindowEvent::Destroyed = event {
                 let s = window.state::<AppState>();
-                let docs: Vec<u32> = s.wins.lock().unwrap().remove(window.label()).map(|w| w.doc.into_iter().chain(w.extra).collect()).unwrap_or_default();
+                let docs: Vec<u32> = s.wins.lock().unwrap().remove(window.label()).map(|w| w.tabs.iter().flat_map(|t| t.docs()).collect()).unwrap_or_default();
                 if let Some(w) = s.pdf.as_ref() {
                     for d in docs {
                         w.close(d);

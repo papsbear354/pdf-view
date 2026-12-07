@@ -2,7 +2,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--ink:light-dark(#141414,#e6f2ec);--desk:light-dark(#e9e5df,#0a1f16);--line:light-dark(#dcd6ce,#1d3a2e);--acc:#00a86b;--pink:light-dark(#ffe1e8,#3a1d26);--muted:light-dark(#5c5852,#9cb9ac);--hov:light-dark(#f2efea,#0f2a1f);--warn:light-dark(#fff4d6,#3a2f0c)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden;-webkit-user-select:none;user-select:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-user-select:none;user-select:none}
 button,input{font:inherit;color:inherit}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid var(--line)}
 .brand{font-weight:800;font-size:17px;letter-spacing:-.02em;white-space:nowrap}
@@ -21,7 +21,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 1
 .btn:disabled{opacity:.45;cursor:default}
 .nodoc #saveBtn,.nodoc #saveCloseBtn,.nodoc #tools,.nodoc #undoBtn{opacity:.45;pointer-events:none}
 .banner{padding:8px 16px;background:var(--warn);border-bottom:1px solid var(--line);font-size:13px}
-main{display:grid;grid-template-columns:132px minmax(0,1fr) 292px;min-height:0}
+main{display:grid;grid-template-columns:132px minmax(0,1fr) 292px;min-height:0;flex:1}
 #thumbs{overflow:auto;padding:14px 16px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px;align-items:center}
 .th{border:0;padding:0;background:none;cursor:pointer;text-align:center;color:var(--muted);font-size:12px}
 .th img{display:block;width:96px;background:#fff;box-shadow:0 0 0 1px var(--line);margin-bottom:4px}
@@ -153,3 +153,20 @@ body.t-shape .ov{cursor:crosshair;touch-action:none}
 .banner.upd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:light-dark(#e3f6ee,#0c2a1e)}
 .banner.upd[hidden]{display:none}
 .banner.upd span{flex:1}
+
+/* Reiter */
+#tabbar{display:none;align-items:flex-end;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--line);background:var(--desk)}
+.has-tabs #tabbar{display:flex}
+#tabs{display:flex;gap:2px;min-width:0;overflow:hidden}
+.tab{display:flex;align-items:center;gap:4px;max-width:240px;min-width:90px;height:34px;padding:0 4px 0 12px;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;color:var(--muted);cursor:default;touch-action:none;flex:0 1 auto}
+.tab:hover{background:var(--hov)}
+.tab.on{background:var(--bg);color:var(--ink);border-color:var(--line);margin-bottom:-1px;height:35px;font-weight:600}
+.tab.drag{opacity:.55}
+.tn{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tab.dirty .tn::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);margin-right:6px;vertical-align:1px}
+.tx{width:24px;height:24px;flex:none;border:0;border-radius:6px;background:none;cursor:pointer;font-size:17px;line-height:1;color:var(--muted)}
+.tx:hover{background:var(--line);color:var(--ink)}
+.tabadd{width:32px;height:30px;margin:0 0 3px 4px;border:0;border-radius:7px;background:none;cursor:pointer;font-size:20px;color:var(--muted)}
+.tabadd:hover{background:var(--hov);color:var(--ink)}
+.tabghost{position:fixed;z-index:50;pointer-events:none;transform:translate(14px,10px);display:flex;flex-direction:column;gap:2px;max-width:280px;padding:8px 12px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:12px;box-shadow:0 8px 24px #0004}
+.tabghost b{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

@@ -14,10 +14,10 @@ x.font='11px Helvetica';x.fillStyle='#555';x.fillText('Musterbau GmbH · Seite '
 for(let r=0;r<14;r++){x.fillStyle=r%2?'#f1f1f1':'#fafafa';x.fillRect(56,150+r*24,s.w-112,22);x.fillStyle='#333';x.fillText('Position '+(r+1)+'   Kantteil nach Zeichnung 44'+r,64,165+r*24)}
 x.strokeStyle='#111';x.beginPath();x.moveTo(s.w-260,s.h-110);x.lineTo(s.w-56,s.h-110);x.stroke();x.fillText('Unterschrift',s.w-260,s.h-96);
 return new Promise(r=>c.toBlob(b=>b.arrayBuffer().then(r),'image/jpeg',.9));}
-let st=[];
-window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
+let st=[],nd=0;window.calls=[];
+window.__TAURI__={core:{invoke:async(cmd,a)=>{window.calls.push([cmd,a]);switch(cmd){
  case 'initial':return{file:'/Beispiel/Lieferschein-2026-1184.pdf',stamp_dir:'/Users/beispiel/Stempel',settings:{},platform:'macos',selftest:false};
- case 'doc_open':return{doc:1,name:'Lieferschein-2026-1184.pdf',path:a.path,pages,signed:false};
+ case 'doc_open':nd++;return{doc:nd===1?1:20+nd,name:a.path.split('/').pop(),path:a.path,pages,signed:false};
  case 'render':return fakePage(a.doc===7?1:a.page,a.width,a.rot||0);
  case 'doc_import':return{doc:7,name:'Anhang.pdf',path:'/x/Anhang.pdf',pages:[{w:842,h:595}],signed:false};
  case 'fields':return a.page===0&&a.doc===1?[{idx:0,kind:'text',name:'Empfänger',value:'',checked:false,options:[],sel:-1,multiline:false,readonly:false,rect:[300,40,240,22]},{idx:1,kind:'check',name:'Vollständig',value:'Off',checked:false,options:[],sel:-1,multiline:false,readonly:false,rect:[300,70,14,14]},{idx:2,kind:'combo',name:'Zustand',value:'',checked:false,options:['gut','beschädigt'],sel:-1,multiline:false,readonly:false,rect:[340,68,120,18]}]:[];
@@ -25,13 +25,15 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
  case 'print_prepare':window.lastPrint=a;return{doc:1,pages};
  case 'print_now':console.log('print');return null;
  case 'update_check':return null;
- case 'doc_new':return{doc:2,name:'Neues Dokument.pdf',path:null,pages:[{w:595,h:842}],signed:false};
+ case 'doc_new':return{doc:40+(++nd),name:'Neues Dokument.pdf',path:null,pages:[{w:595,h:842}],signed:false};
+ case 'tab_move':return window.moveResult||'moved';
+ case 'open_dialog':return '/Beispiel/Pruefprotokoll.pdf';
  case 'open_new_window':console.log('neues Fenster',a);return null;
  case 'stamps_list':return st;
  case 'stamp_add':st.push({id:a.name+'.png',name:a.name,src:a.png});return a.name+'.png';
  case 'doc_save':window.lastSave=a;console.log('save',a);return{name:'Lieferschein-2026-1184.pdf',path:'x',incremental:true};
  default:return null}}},
- webviewWindow:{getCurrentWebviewWindow:()=>({listen:async()=>()=>{},onDragDropEvent:async()=>()=>{},close(){}})}};
+ webviewWindow:{getCurrentWebviewWindow:()=>({listen:async(n,f)=>{(window.L||={})[n]=f;return()=>{}},onDragDropEvent:async()=>()=>{},close(){}})}};
 // Beispiel-Unterschrift
 {const c=document.createElement('canvas');c.width=600;c.height=200;const x=c.getContext('2d');x.strokeStyle='#1f3a93';x.lineWidth=6;x.lineCap='round';x.beginPath();for(let i=0;i<=300;i++){const t=i/300,px=30+520*t+18*Math.cos(t*40),py=100-36*Math.sin(t*40)*(.6+.4*Math.sin(t*6));i?x.lineTo(px,py):x.moveTo(px,py)}x.stroke();st.push({id:'Unterschrift.png',name:'Unterschrift (Beispiel)',src:c.toDataURL()});}
 </script>
@@ -54,8 +56,11 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
    <button role="menuitem" data-cmd="import" data-doc>PDF einfügen (nach aktueller Seite) …</button>
    <button role="menuitem" data-cmd="print" data-doc>Drucken …<kbd>Strg+P</kbd></button>
    <hr>
+   <button role="menuitem" data-cmd="tab-split" data-doc>Reiter in eigenes Fenster (nebeneinander)</button>
+   <button role="menuitem" data-cmd="tab-close" data-doc>Reiter schließen<kbd>Strg+W</kbd></button>
+   <button role="menuitem" data-cmd="close">Fenster schließen</button>
+   <hr>
    <button role="menuitem" data-cmd="update">Nach Updates suchen<kbd id="verLbl"></kbd></button>
-   <button role="menuitem" data-cmd="close">Fenster schließen<kbd>Strg+W</kbd></button>
   </div>
  </div>
  <div class="menu" id="pageMenu">
@@ -89,6 +94,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{switch(cmd){
  <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
 </header>
+<div id="tabbar"><div id="tabs" role="tablist" aria-label="Geöffnete PDFs"></div><button class="tabadd" id="tabAdd" title="Weiteres PDF öffnen (Strg+O)" aria-label="Weiteres PDF öffnen">+</button></div>
 <div class="banner" id="banner" hidden></div>
 <div class="banner upd" id="updBar" hidden><span id="updText"></span><button class="btn sm pri" id="updGo">Jetzt aktualisieren</button><button class="btn sm" id="updLater">Später</button></div>
 <main>

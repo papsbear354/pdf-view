@@ -46,13 +46,13 @@ const pen = { kind: 'kuli', set: {} }, txt = { size: 12, color: '#111111' };
 const shape = { kind: 'arrow', color: '#c62828', w: 2 };
 const dateSt = { title: 'GEPRÜFT', name: '', color: '#c62828' };
 // Formularfelder: geladen je Originalseite+Drehung, geänderte Werte je Originalseite+Feld
-const fieldCache = {}, fv = {};
+let fieldCache = {}, fv = {};
 const penOf = k => ({ ...PENS[k], ...(pen.set[k] || {}) });
 
 /* ---------- Hilfen ---------- */
 const toast = (m, ms = 2800) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), ms); };
 const find = id => anns.find(a => a.id === id);
-function setDirty(v) { if (dirty === v) return; dirty = v; inv('set_dirty', { dirty: v }).catch(() => {}); status(); }
+function setDirty(v) { if (dirty === v || !doc.id) return; dirty = v; inv('set_dirty', { tab: doc.id, dirty: v }).catch(() => {}); status(); drawTabs(); }
 const state = () => JSON.stringify({ a: anns, p: doc.pages });
 const snap = () => { hist.push(state()); if (hist.length > 200) hist.shift(); setDirty(true); };
 const settings = patch => inv('settings_set', { patch }).catch(() => {});
@@ -169,16 +169,127 @@ $('#dirChoose').onclick = async () => { try { const d = await inv('stamp_dir_cho
 $('#dirOpen').onclick = () => inv('stamp_dir_open').catch(e => toast(String(e)));
 
 /* ---------- Dokument ---------- */
-function useDoc(r) {
-  Object.assign(doc, { id: r.doc, name: r.name, path: r.path, signed: r.signed, origCount: r.pages.length, pages: r.pages.map((p, i) => ({ orig: i, w: p.w, h: p.h, rot: 0 })) });
-  anns = []; hist = []; sel = null; editing = null; cur = 0; dirty = false;
-  for (const k in fieldCache) delete fieldCache[k]; for (const k in fv) delete fv[k];
-  document.body.classList.remove('nodoc');
-  $('#docName').textContent = r.name;
-  const b = $('#banner'); b.hidden = !r.signed;
-  b.textContent = r.signed ? 'Dieses PDF ist digital signiert. Änderungen werden angehängt – der signierte Stand bleibt erhalten, Prüfprogramme zeigen aber „nach Signatur geändert“.' : '';
-  build(); fit(); side(); status();
+/* ---------- Reiter: mehrere PDFs je Fenster ---------- */
+// Jeder Reiter hält den kompletten Bearbeitungsstand; die globalen Variablen zeigen immer den aktiven Reiter.
+let tabs = [];
+const EMPTY = $('#pages').innerHTML;
+const curTab = () => tabs.find(t => t.id === doc.id);
+function stash() {
+  const t = curTab(); if (!t) return;
+  if (editing) document.activeElement?.blur();
+  const v = $('#view');
+  Object.assign(t, { doc: { ...doc }, anns, hist, cur, dirty, fieldCache, fv, Z, sx: v.scrollLeft, sy: v.scrollTop });
 }
+function show(t) {
+  Object.assign(doc, t.doc); anns = t.anns; hist = t.hist; cur = t.cur || 0; dirty = !!t.dirty; fieldCache = t.fieldCache; fv = t.fv;
+  sel = null; editing = null; drag = null;
+  document.body.classList.remove('nodoc');
+  $('#docName').textContent = doc.name;
+  const b = $('#banner'); b.hidden = !doc.signed;
+  b.textContent = doc.signed ? 'Dieses PDF ist digital signiert. Änderungen werden angehängt – der signierte Stand bleibt erhalten, Prüfprogramme zeigen aber „nach Signatur geändert“.' : '';
+  if (t.Z) { Z = t.Z; build(); const v = $('#view'); v.scrollLeft = t.sx || 0; v.scrollTop = t.sy || 0; } else { build(); fit(); }
+  side(); status(); drawTabs();
+  inv('tab_activate', { tab: doc.id }).catch(() => {});
+}
+function showEmpty() {
+  Object.assign(doc, { id: 0, name: '', path: '', pages: [], origCount: 0, signed: false });
+  anns = []; hist = []; sel = null; editing = null; cur = 0; dirty = false; fieldCache = {}; fv = {};
+  io.disconnect(); ioT.disconnect();
+  document.body.classList.add('nodoc'); $('#pages').innerHTML = EMPTY; $('#thumbs').innerHTML = ''; $('#docName').textContent = ''; $('#banner').hidden = true;
+  side(); status(); drawTabs(); drawRecent();
+}
+function activate(id) { if (id === doc.id) return; const t = tabs.find(x => x.id === id); if (!t) return; stash(); show(t); }
+function addTab(t) {
+  stash();
+  const i = tabs.findIndex(x => x.id === doc.id);
+  tabs.splice(i < 0 ? tabs.length : i + 1, 0, t); show(t);
+}
+function useDoc(r) {
+  addTab({ id: r.doc, doc: { id: r.doc, name: r.name, path: r.path, signed: r.signed, origCount: r.pages.length, pages: r.pages.map((p, i) => ({ orig: i, w: p.w, h: p.h, rot: 0 })) }, anns: [], hist: [], cur: 0, dirty: false, fieldCache: {}, fv: {}, Z: 0 });
+}
+// Reiter aus der Liste nehmen (Dokument bleibt offen, z. B. weil es in ein anderes Fenster wandert)
+function dropTab(id) {
+  const i = tabs.findIndex(x => x.id === id); if (i < 0) return;
+  tabs.splice(i, 1);
+  if (id !== doc.id) { drawTabs(); return; }
+  doc.id = 0;
+  const next = tabs[Math.min(i, tabs.length - 1)];
+  if (next) show(next); else showEmpty();
+}
+async function closeTab(id, ask = true) {
+  const t = tabs.find(x => x.id === id); if (!t) return false;
+  if (ask && (id === doc.id ? dirty : t.dirty)) {
+    activate(id);
+    const a = await askSave(doc.name);
+    if (a === 'cancel' || (a === 'save' && !(await save()))) return false;
+  }
+  if (id === doc.id && editing) document.activeElement?.blur();
+  await inv('tab_close', { tab: id }).catch(() => {});
+  dropTab(id); return true;
+}
+function drawTabs() {
+  document.body.classList.toggle('has-tabs', tabs.length > 0);
+  $('#tabs').innerHTML = tabs.map(t => {
+    const on = t.id === doc.id, d = on ? doc : t.doc, dt = on ? dirty : t.dirty;
+    return `<div class="tab${on ? ' on' : ''}${dt ? ' dirty' : ''}" role="tab" aria-selected="${on}" data-tab="${t.id}" title="${esc(d.path || d.name)}${dt ? ' – ungespeichert' : ''}"><span class="tn">${esc(d.name)}</span><button class="tx" data-close="${t.id}" title="Reiter schließen" aria-label="Reiter schließen">×</button></div>`;
+  }).join('');
+}
+// Zustand eines Reiters für ein anderes Fenster (inkl. eingefrorener Stempelbilder)
+function tabState(t) {
+  const sr = {}, take = list => list.forEach(a => { if (a.sid && srcs[a.sid]) sr[a.sid] = srcs[a.sid]; });
+  const hist = t.hist.slice(-60); take(t.anns); hist.forEach(h => { try { take(JSON.parse(h).a); } catch {} });
+  return { doc: t.doc, anns: t.anns, hist, cur: t.cur, dirty: t.dirty, fieldCache: t.fieldCache, fv: t.fv, srcs: sr };
+}
+function adoptTab(st) {
+  Object.assign(srcs, st.srcs || {});
+  const ids = [...st.anns, ...st.hist.flatMap(h => { try { return JSON.parse(h).a; } catch { return []; } })].map(a => +String(a.id).slice(1) || 0);
+  nid = Math.max(nid, ...ids, 0) + 1;
+  addTab({ id: st.doc.id, doc: st.doc, anns: st.anns, hist: st.hist, cur: st.cur, dirty: st.dirty, fieldCache: st.fieldCache || {}, fv: st.fv || {}, Z: 0 });
+}
+// Reiter in ein anderes Fenster: auf das Fenster unter dem Mauszeiger (drop) oder in ein neues daneben
+async function moveTab(id, drop) {
+  if (id === doc.id) stash();
+  const t = tabs.find(x => x.id === id); if (!t) return;
+  let r;
+  try { r = await inv('tab_move', { tab: id, state: tabState(t), drop }); } catch (e) { toast(String(e), 5000); return; }
+  if (r !== 'moved') { toast('Zum Vergleichen ein zweites PDF öffnen – dann einen Reiter aus dem Fenster ziehen', 4500); return; }
+  dropTab(id);
+}
+$('#tabs').addEventListener('click', e => { const x = e.target.closest('[data-close]'); if (x) { e.stopPropagation(); closeTab(+x.dataset.close); } });
+$('#tabs').addEventListener('auxclick', e => { const t = e.target.closest('.tab'); if (t && e.button === 1) closeTab(+t.dataset.tab); });
+$('#tabAdd').onclick = () => openDialog();
+// Ziehen: innerhalb der Leiste umsortieren, nach unten oder aus dem Fenster hinaus = eigenes Fenster
+let tabDrag = null;
+$('#tabs').addEventListener('pointerdown', e => {
+  const el = e.target.closest('.tab'); if (!el || e.button !== 0 || e.target.closest('[data-close]')) return;
+  tabDrag = { id: +el.dataset.tab, el, x: e.clientX, y: e.clientY, moved: false, out: false, ghost: null };
+  el.setPointerCapture(e.pointerId);
+});
+$('#tabs').addEventListener('pointermove', e => {
+  const d = tabDrag; if (!d) return;
+  if (!d.moved) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return; d.moved = true; d.el.classList.add('drag'); }
+  const bar = $('#tabbar').getBoundingClientRect();
+  d.out = e.clientY > bar.bottom + 40 || e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > innerHeight;
+  if (d.out) {
+    if (!d.ghost) { d.ghost = document.createElement('div'); d.ghost.className = 'tabghost'; document.body.append(d.ghost); }
+    d.ghost.innerHTML = `<b>${esc(d.el.querySelector('.tn').textContent)}</b><span>${tabs.length > 1 ? 'Loslassen: eigenes Fenster daneben – oder auf ein anderes Werkbank-Fenster' : 'Auf ein anderes Werkbank-Fenster ziehen'}</span>`;
+    d.ghost.style.left = e.clientX + 'px'; d.ghost.style.top = e.clientY + 'px';
+  } else {
+    d.ghost?.remove(); d.ghost = null;
+    const over = [...$('#tabs').children].find(t => { const r = t.getBoundingClientRect(); return t !== d.el && e.clientX >= r.left && e.clientX <= r.right; });
+    if (over) { const r = over.getBoundingClientRect(); if (e.clientX < r.left + r.width / 2) over.before(d.el); else over.after(d.el); }
+  }
+});
+const endTabDrag = e => {
+  const d = tabDrag; if (!d) return; tabDrag = null;
+  d.ghost?.remove(); d.el.classList.remove('drag');
+  if (!d.moved) { activate(d.id); return; }
+  const order = [...$('#tabs').children].map(t => +t.dataset.tab);
+  tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  if (d.out && e.type === 'pointerup') moveTab(d.id, true); else drawTabs();
+};
+$('#tabs').addEventListener('pointerup', endTabDrag); $('#tabs').addEventListener('pointercancel', endTabDrag);
+function nextTab(dir) { if (tabs.length < 2) return; const i = tabs.findIndex(t => t.id === doc.id); activate(tabs[(i + dir + tabs.length) % tabs.length].id); }
 // Fragt bei geschützten PDFs nach dem Passwort und versucht es erneut
 async function withPassword(name, fn) {
   let password = null;
@@ -204,7 +315,9 @@ function askPassword(name, wrong) {
 }
 const baseName = p => String(p).split(/[\\/]/).pop();
 async function openPath(path) {
-  if (doc.id && dirty) { await inv('open_new_window', { path }); return; }
+  // Schon offen? Dann nur hinwechseln
+  const open = tabs.find(t => (t.id === doc.id ? doc.path : t.doc.path) === path);
+  if (open) { activate(open.id); return; }
   try { const r = await withPassword(baseName(path), password => inv('doc_open', { path, password })); if (r) useDoc(r); } catch (e) { toast(String(e), 5000); }
   drawRecent();
 }
@@ -219,7 +332,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-rece
 async function importPdf(path = null) {
   if (!doc.id) return;
   try {
-    const r = await withPassword(path ? baseName(path) : 'PDF', password => inv('doc_import', { path, password }));
+    const r = await withPassword(path ? baseName(path) : 'PDF', password => inv('doc_import', { tab: doc.id, path, password }));
     if (!r) return;
     snap(); const at = cur + 1, n = r.pages.length;
     doc.pages.splice(at, 0, ...r.pages.map((p, i) => ({ orig: i, src: r.doc, w: p.w, h: p.h, rot: 0 })));
@@ -229,12 +342,11 @@ async function importPdf(path = null) {
   } catch (e) { toast(String(e), 5000); }
 }
 async function newDoc() {
-  if (doc.id && dirty) { await inv('open_new_window', { path: null }); return; }
   try { useDoc(await inv('doc_new')); toast('Neues Dokument – beim Speichern wird nach Ort und Namen gefragt'); } catch (e) { toast(String(e)); }
 }
 async function openDialog() { try { const p = await inv('open_dialog'); if (p) openPath(p); } catch (e) { toast(String(e)); } }
-$('#emptyOpen').onclick = openDialog;
-$('#emptyNew').onclick = () => newDoc();
+// Startfläche wird bei jedem leeren Fenster neu gezeichnet – daher Klicks über das Dokument verteilen
+document.addEventListener('click', e => { if (e.target.closest('#emptyOpen')) openDialog(); else if (e.target.closest('#emptyNew')) newDoc(); });
 const layoutChanged = () => doc.pages.length !== doc.origCount || doc.pages.some((p, i) => p.orig !== i || p.rot % 4 || p.src);
 
 /* ---------- Seiten anzeigen ---------- */
@@ -452,7 +564,7 @@ const ptOf = (e, pg) => { const r = pg.getBoundingClientRect(); return { x: (e.c
 function placeStamp(sid, page, x, y) {
   const s = stamps.find(t => t.id === sid); if (!s || !doc.id) return;
   // Datumsstempel: Bild einfrieren, damit spätere Änderungen nichts Gesetztes verändern
-  if (s.special) { sid = '__d' + nid; srcs[sid] = s.src; }
+  if (s.special) { sid = '__d' + Date.now().toString(36) + nid; srcs[sid] = s.src; }
   const w = s.special ? Math.min(130, s.w / 4) : s.w >= s.h * 1.8 ? 150 : 90, h = w * s.h / s.w; snap();
   const a = { id: 'a' + nid++, type: 'img', page, sid, x: x - w / 2, y: y - h / 2, w, h };
   anns.push(a); sel = a.id; setTool('select'); drawAnns(); status();
@@ -616,6 +728,7 @@ function command(c) {
   const needDoc = !['new', 'open', 'close', 'update'].includes(c);
   if (needDoc && !doc.id) return;
   ({ new: newDoc, open: openDialog, save: () => save(), 'save-as': () => save(true), 'save-close': saveClose, close: () => me.close(), import: () => importPdf(), print: printDoc,
+     'tab-close': () => closeTab(doc.id), 'tab-split': () => moveTab(doc.id, false),
      update: () => checkUpdate(true), 'page-add': pageAdd, 'page-del': pageDel, 'page-rot-r': () => pageRot(1), 'page-rot-l': () => pageRot(-1) })[c]?.();
 }
 
@@ -638,7 +751,7 @@ async function printDoc() {
   toast('Druck wird vorbereitet …', 8000);
   let r;
   try {
-    r = await inv('print_prepare', edits());
+    r = await inv('print_prepare', { tab: doc.id, ...edits() });
     const area = $('#printArea');
     area.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
     const imgs = await Promise.all(r.pages.map(async (p, i) => {
@@ -658,28 +771,47 @@ async function save(asNew) {
   if (editing) document.activeElement?.blur();
   saving = true; $('#saveBtn').disabled = true;
   try {
-    const r = await inv('doc_save', { ...edits(), saveAs: !!asNew || !doc.path });
+    const r = await inv('doc_save', { tab: doc.id, ...edits(), saveAs: !!asNew || !doc.path });
     if (!r) return false;
     doc.name = r.name; doc.path = r.path; $('#docName').textContent = r.name;
-    setDirty(false); side();
+    setDirty(false); side(); drawTabs();
     toast(r.incremental ? `Gespeichert in „${r.name}“ (Original bleibt erhalten, Änderungen angehängt)` : `Gespeichert in „${r.name}“`);
     return true;
   } catch (e) { toast('Speichern fehlgeschlagen: ' + e, 6000); return false; }
   finally { saving = false; $('#saveBtn').disabled = false; }
 }
-async function saveClose() { if (!dirty || await save()) inv('close_now'); }
+// Speichern & schließen: schließt den Reiter – beim letzten Reiter das Fenster (für DocuWare „Bearbeiten“)
+async function saveClose() {
+  if (dirty && !(await save())) return;
+  if (tabs.length > 1) closeTab(doc.id, false); else inv('close_now');
+}
 $('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose;
 const dlg = $('#closeDlg');
-me.listen('close-requested', () => { $('#cdText').textContent = `„${doc.name}“ wurde bearbeitet.`; dlg.hidden = false; $('#cdSave').focus(); });
-$('#cdCancel').onclick = () => { dlg.hidden = true; };
-$('#cdDiscard').onclick = () => { dlg.hidden = true; inv('close_now'); };
-$('#cdSave').onclick = async () => { dlg.hidden = true; await saveClose(); };
+function askSave(name) {
+  $('#cdText').textContent = `„${name}“ wurde bearbeitet.`; dlg.hidden = false; $('#cdSave').focus();
+  return new Promise(ok => {
+    const done = v => { dlg.hidden = true; $('#cdCancel').onclick = $('#cdDiscard').onclick = $('#cdSave').onclick = null; ok(v); };
+    $('#cdCancel').onclick = () => done('cancel'); $('#cdDiscard').onclick = () => done('discard'); $('#cdSave').onclick = () => done('save');
+  });
+}
+// Fenster schließen: für jeden ungespeicherten Reiter nachfragen
+me.listen('close-requested', async () => {
+  if (!dlg.hidden) return;
+  for (const t of [...tabs]) {
+    if (!(t.id === doc.id ? dirty : t.dirty)) continue;
+    activate(t.id);
+    const a = await askSave(doc.name);
+    if (a === 'cancel' || (a === 'save' && !(await save()))) return;
+  }
+  inv('close_now');
+});
 me.listen('load', e => openPath(e.payload));
+me.listen('tab-adopt', e => adoptTab(e.payload));
 me.onDragDropEvent(e => { if (e.payload.type === 'drop') { const p = e.payload.paths.find(x => /\.pdf$/i.test(x)); if (p) openPath(p); } });
 
 addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  if (!dlg.hidden) { if (e.key === 'Escape') dlg.hidden = true; return; }
+  if (!dlg.hidden) { if (e.key === 'Escape') $('#cdCancel').click(); return; }
   if (!$('#pwDlg').hidden) { if (e.key === 'Escape') $('#pwCancel').click(); return; }
   if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) { closeMenus(); return; }
   if (mod && k === 's') { e.preventDefault(); save(e.shiftKey); return; }
@@ -687,7 +819,8 @@ addEventListener('keydown', e => {
   if (mod && k === 'n') { e.preventDefault(); newDoc(); return; }
   if (mod && k === 'p') { e.preventDefault(); printDoc(); return; }
   if (mod && e.key === 'Enter') { e.preventDefault(); saveClose(); return; }
-  if (mod && k === 'w' && init.platform !== 'macos') { e.preventDefault(); me.close(); return; }
+  if (mod && k === 'w') { e.preventDefault(); if (doc.id) closeTab(doc.id); else me.close(); return; }
+  if ((e.ctrlKey && e.key === 'Tab') || (mod && (e.key === 'PageDown' || e.key === 'PageUp'))) { e.preventDefault(); nextTab(e.shiftKey || e.key === 'PageUp' ? -1 : 1); return; }
   if (mod && (k === '+' || k === '=')) { e.preventDefault(); setZoom(Z * 1.2); return; }
   if (mod && k === '-') { e.preventDefault(); setZoom(Z / 1.2); return; }
   if (mod && k === '0') { e.preventDefault(); fit(); return; }
@@ -758,6 +891,11 @@ async function selftest() {
     anns.push({ id: 'a' + nid++, type: 'text', page: 2, x: 60, y: 120, text: 'Angehängt aus zweitem PDF', size: 18, color: '#1f3a93' });
     drawAnns(); setDirty(true);
     r.saved = await save(); r.ok = !!r.saved && doc.pages.length === 2 + doc.origCount; r.anns = anns.length; r.pages = doc.pages.length; r.dirtyAfter = dirty;
+    // Reiter: zweites Dokument, hin und her wechseln, dann in ein eigenes Fenster verschieben
+    const first = doc.id, path = doc.path; await newDoc(); const second = doc.id;
+    activate(first); r.tabSwitch = doc.id === first && doc.pages.length === r.pages;
+    await moveTab(second, false); r.tabsAfterMove = tabs.length;
+    r.ok = r.ok && r.tabSwitch && tabs.length === 1 && doc.path === path;
   } catch (e) { r.error = String(e); }
   await inv('selftest_done', { result: r, path: doc.path || null });
 }
@@ -779,7 +917,9 @@ async function selftest() {
   drawRecent();
   $('#verLbl').textContent = init.version ? 'v' + init.version : '';
   setTimeout(() => checkUpdate(false), 4000);
-  if (init.file) await openPath(init.file);
+  drawTabs();
+  if (init.adopt) adoptTab(init.adopt);
+  else if (init.file) await openPath(init.file);
   else if (init.blank) await newDoc();
-  if (init.selftest) selftest();
+  if (init.selftest && !init.adopt) selftest();
 })();
