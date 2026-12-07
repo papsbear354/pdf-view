@@ -24,22 +24,23 @@ jobs:
             updater: windows-x86_64
             label: Windows-Setup
             test: true
+          # Beide Mac-Varianten auf Intel-Runnern: der arm64-Pool von GitHub ist oft überlastet
           - name: Mac (Apple Silicon)
-            os: macos-latest
+            os: macos-15-intel
             target: aarch64-apple-darwin
             pdfium: mac-arm64
             bundles: app,dmg
             updater: darwin-aarch64
             label: Mac-Apple-Silicon
-            test: true
+            test: false
           - name: Mac (Intel)
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
             pdfium: mac-x64
             bundles: app,dmg
             updater: darwin-x86_64
             label: Mac-Intel
-            test: false
+            test: true
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
