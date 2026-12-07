@@ -73,7 +73,21 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # Mac: Developer-ID-Signatur und Notarisierung durch Apple
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # Leere Variablen würden Tauri trotzdem signieren lassen – also entfernen
+          if [ "$RUNNER_OS" != "macOS" ] || [ -z "$APPLE_CERTIFICATE" ]; then
+            [ "$RUNNER_OS" = "macOS" ] && echo "::warning::Secret APPLE_CERTIFICATE fehlt – Mac-App unsigniert"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          elif [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::warning::Secrets für die Notarisierung fehlen – Mac-App signiert, aber nicht notarisiert"
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
           EXTRA=()
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt – Build ohne Update-Dateien"

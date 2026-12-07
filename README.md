@@ -97,6 +97,8 @@ src-tauri/target/release/pdf-werkbank --selftest pfad/zu/test.pdf
 
 Einmalig nötig: Das Repository-Secret `TAURI_SIGNING_PRIVATE_KEY` (Settings → Secrets and variables → Actions) mit dem privaten Update-Schlüssel. Der Schlüssel gehört **nicht** ins Repository; ohne ihn lassen sich keine Updates mehr ausliefern, also sicher aufbewahren.
 
+Mac-Signatur (optional, sonst warnt macOS beim ersten Öffnen): Secrets `APPLE_CERTIFICATE` (Developer-ID-Application-Zertifikat als .p12, base64), `APPLE_CERTIFICATE_PASSWORD`, sowie für die Notarisierung `APPLE_ID`, `APPLE_PASSWORD` (app-spezifisches Passwort) und `APPLE_TEAM_ID`.
+
 ## Bekannte Grenzen
 
 - Text wird in Helvetica gesetzt (westeuropäische Zeichen inkl. Umlaute und €).
