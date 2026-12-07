@@ -66,6 +66,36 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib -- --nocapture
 
+      # Mac: Developer-ID-Zertifikat in einen eigenen Schlüsselbund laden.
+      # Fehler erscheinen als Hinweis oben im Lauf (auch ohne Anmeldung lesbar).
+      - name: Mac-Zertifikat einrichten
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then echo "::warning::Secret APPLE_CERTIFICATE fehlt – Mac-App unsigniert"; exit 0; fi
+          KC=$RUNNER_TEMP/sign.keychain-db; KP=$(uuidgen)
+          echo "$APPLE_CERTIFICATE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/cert.p12" \
+            || { echo "::error::APPLE_CERTIFICATE ist kein gültiges base64"; exit 1; }
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security > imp.log 2>&1 \
+            || { echo "::error::Zertifikat-Import fehlgeschlagen (Passwort falsch?): $(tr '\n' ' ' < imp.log)"; exit 1; }
+          # Apple-Zwischenzertifikat, damit die Kette gültig ist
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/g2.cer" && security import "$RUNNER_TEMP/g2.cer" -k "$KC" > /dev/null 2>&1 || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          ID=$(security find-identity -v -p codesigning "$KC" | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')
+          if [ -z "$ID" ]; then
+            echo "::error::Im Zertifikat steckt keine „Developer ID Application“-Identität. Gefunden: $(security find-identity -v -p codesigning "$KC" | grep -c '"') Identitäten"
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
+
       # Update-Dateien werden mit dem privaten Schlüssel signiert (GitHub-Secret).
       # Ohne Secret (z. B. Pull Requests aus Forks) wird ohne Update-Dateien gebaut.
       - name: App bauen
@@ -73,17 +103,13 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-          # Mac: Developer-ID-Signatur und Notarisierung durch Apple
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          # Leere Variablen würden Tauri trotzdem signieren lassen – also entfernen
-          if [ "$RUNNER_OS" != "macOS" ] || [ -z "$APPLE_CERTIFICATE" ]; then
-            [ "$RUNNER_OS" = "macOS" ] && echo "::warning::Secret APPLE_CERTIFICATE fehlt – Mac-App unsigniert"
-            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          # Leere Variablen würden Tauri trotzdem notarisieren lassen – also entfernen
+          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            unset APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           elif [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
             echo "::warning::Secrets für die Notarisierung fehlen – Mac-App signiert, aber nicht notarisiert"
             unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
@@ -93,7 +119,13 @@ jobs:
             echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt – Build ohne Update-Dateien"
             EXTRA=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
           fi
-          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${EXTRA[@]}"
+          set +e
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${EXTRA[@]}" 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            grep -iE 'error|failed|invalid|notar|sign' build.log | grep -v '^\s*Compiling' | tail -12 | while IFS= read -r l; do echo "::error::${l:0:300}"; done
+          fi
+          exit $rc
 
       - name: Installer und Update-Dateien einsammeln
         shell: bash
