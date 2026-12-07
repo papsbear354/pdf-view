@@ -190,3 +190,8 @@ jobs:
           draft: true
           body_path: notes.md
           files: latest.json
+      # Alles hochgeladen → Release veröffentlichen; ab jetzt bieten die installierten Apps das Update an
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

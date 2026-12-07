@@ -168,5 +168,13 @@ body.t-shape .ov{cursor:crosshair;touch-action:none}
 .tx:hover{background:var(--line);color:var(--ink)}
 .tabadd{width:32px;height:30px;margin:0 0 3px 4px;border:0;border-radius:7px;background:none;cursor:pointer;font-size:20px;color:var(--muted)}
 .tabadd:hover{background:var(--hov);color:var(--ink)}
-.tabghost{position:fixed;z-index:50;pointer-events:none;transform:translate(14px,10px);display:flex;flex-direction:column;gap:2px;max-width:280px;padding:8px 12px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:12px;box-shadow:0 8px 24px #0004}
-.tabghost b{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tabghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-60px,-12px);display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.tabghost .gw{display:flex;flex-direction:column;border-radius:9px;overflow:hidden;background:var(--bg);border:2px solid var(--acc);box-shadow:0 14px 40px #0005;opacity:.94;animation:gpop .14s ease-out}
+.tabghost.only .gw{border-style:dashed;opacity:.6}
+.tabghost .gt{display:flex;align-items:center;gap:4px;height:22px;padding:0 8px;background:var(--desk);border-bottom:1px solid var(--line);font-size:11px}
+.tabghost .gt i{width:7px;height:7px;border-radius:50%;background:var(--line);flex:none}
+.tabghost .gt b{margin-left:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tabghost .gp{flex:1;display:flex;justify-content:center;padding:10px;background:var(--desk)}
+.tabghost .gp div{width:58%;background:#fff;box-shadow:0 1px 3px #0002;background-image:repeating-linear-gradient(#fff 0 9px,#e7e7e7 9px 11px);background-size:72% 100%;background-repeat:no-repeat;background-position:50% 14px}
+.tabghost>span{max-width:260px;padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:600}
+@keyframes gpop{from{transform:scale(.6);opacity:0}}

@@ -56,6 +56,8 @@ struct AppState {
     settings: Mutex<Value>,
     selftest: bool,
     counter: Mutex<u32>,
+    /// Update-Prüfung läuft nur im ersten Fenster nach dem Start
+    update_checked: Mutex<bool>,
 }
 
 type St<'a> = State<'a, AppState>;
@@ -194,6 +196,7 @@ struct Initial {
     selftest: bool,
     version: String,
     adopt: Option<Value>,
+    check_update: bool,
 }
 
 #[tauri::command]
@@ -205,7 +208,9 @@ fn initial(app: AppHandle, window: Window, s: St) -> Initial {
         (w.file.take().map(|p| p.to_string_lossy().to_string()), std::mem::take(&mut w.blank), w.adopt.take())
     };
     retitle(&app, window.label());
+    let check_update = !std::mem::replace(&mut *s.update_checked.lock().unwrap(), true);
     Initial {
+        check_update,
         file,
         blank,
         error: s.pdf_error.clone(),
@@ -505,33 +510,21 @@ fn tab_move(app: AppHandle, window: Window, s: St, tab: u32, state: Value, drop:
         }
         return Ok("moved".into());
     }
-    // Neues Fenster: auf dem Monitor des bisherigen nebeneinander, auf einem anderen Monitor bildschirmfüllend
-    let mons = app.available_monitors().unwrap_or_default();
-    let home = window.current_monitor().ok().flatten();
-    let at = cursor.and_then(|c| {
-        mons.iter()
-            .find(|m| {
-                let (p, z) = (m.position(), m.size());
-                c.x >= p.x as f64 && c.x < p.x as f64 + z.width as f64 && c.y >= p.y as f64 && c.y < p.y as f64 + z.height as f64
-            })
-            .cloned()
-    });
-    let other = match (&at, &home) {
-        (Some(a), Some(h)) => a.position() != h.position(),
-        _ => false,
+    // Neues Fenster in derselben Größe: dort, wo der Reiter losgelassen wurde, sonst leicht versetzt
+    let f = window.scale_factor().unwrap_or(1.0);
+    let size = window.inner_size().map(|z| (z.width as f64 / f, z.height as f64 / f)).unwrap_or((1320.0, 900.0));
+    let pos = window.outer_position().map(|p| (p.x as f64 / f, p.y as f64 / f)).unwrap_or((80.0, 80.0));
+    let (mut x, mut y) = match (drop, cursor) {
+        (true, Some(c)) => (c.x / f - 140.0, c.y / f - 20.0),
+        _ => (pos.0 + 40.0, pos.1 + 40.0),
     };
-    let place = if other {
-        at.as_ref().map(work_area)
-    } else if let Some(h) = &home {
-        let (x, y, w, hgt) = work_area(h);
-        let half = (w / 2.0).floor();
-        let _ = window.unmaximize();
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
-        let _ = window.set_size(tauri::LogicalSize::new(half, hgt - 28.0));
-        Some((x + half, y, w - half, hgt - 28.0))
-    } else {
-        None
-    };
+    // nicht ganz aus dem sichtbaren Bereich hinaus
+    if let Some(m) = cursor.and_then(|c| app.monitor_from_point(c.x, c.y).ok().flatten()).or_else(|| window.current_monitor().ok().flatten()) {
+        let (mx, my, mw, mh) = work_area(&m);
+        x = x.clamp(mx, (mx + mw - 200.0).max(mx));
+        y = y.clamp(my, (my + mh - 120.0).max(my));
+    }
+    let place = Some((x, y, size.0, size.1));
     new_window(&app, Win { tabs: vec![t], active: Some(tab), adopt: Some(state), ..Default::default() }, place).map_err(|e| e.to_string())?;
     retitle(&app, &src);
     Ok("moved".into())
@@ -735,6 +728,7 @@ pub fn run() {
                 settings: Mutex::new(settings),
                 selftest,
                 counter: Mutex::new(0),
+                update_checked: Mutex::new(false),
             });
             if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
                 new_window(&handle, Win { file: pdf_from_args(), ..Default::default() }, None)?;

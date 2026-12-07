@@ -271,8 +271,15 @@ $('#tabs').addEventListener('pointermove', e => {
   const bar = $('#tabbar').getBoundingClientRect();
   d.out = e.clientY > bar.bottom + 40 || e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > innerHeight;
   if (d.out) {
-    if (!d.ghost) { d.ghost = document.createElement('div'); d.ghost.className = 'tabghost'; document.body.append(d.ghost); }
-    d.ghost.innerHTML = `<b>${esc(d.el.querySelector('.tn').textContent)}</b><span>${tabs.length > 1 ? 'Loslassen: eigenes Fenster daneben – oder auf ein anderes Werkbank-Fenster' : 'Auf ein anderes Werkbank-Fenster ziehen'}</span>`;
+    if (!d.ghost) {
+      // Vorschau: das neue Fenster im Kleinformat, in den Proportionen des aktuellen
+      const w = 220, h = Math.round(w * innerHeight / innerWidth);
+      d.ghost = document.createElement('div'); d.ghost.className = 'tabghost';
+      d.ghost.innerHTML = `<div class="gw" style="width:${w}px;height:${h}px"><div class="gt"><i></i><i></i><i></i><b>${esc(d.el.querySelector('.tn').textContent)}</b></div><div class="gp"><div></div></div></div><span></span>`;
+      document.body.append(d.ghost);
+    }
+    d.ghost.querySelector('span').textContent = tabs.length > 1 ? 'Loslassen: eigenes Fenster – oder auf ein anderes Werkbank-Fenster ziehen' : 'Auf ein anderes Werkbank-Fenster ziehen';
+    d.ghost.classList.toggle('only', tabs.length < 2);
     d.ghost.style.left = e.clientX + 'px'; d.ghost.style.top = e.clientY + 'px';
   } else {
     d.ghost?.remove(); d.ghost = null;
@@ -837,19 +844,17 @@ addEventListener('keydown', e => {
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (innerWidth < 720) fit(); }, 200); });
 
 /* ---------- Updates ---------- */
-// Prüft still beim Start (höchstens alle 6 Stunden) und auf Wunsch über das Datei-Menü
+// Prüft bei jedem Programmstart (im ersten Fenster) und auf Wunsch über das Datei-Menü
 async function checkUpdate(manual) {
   if (init.selftest) return;
-  if (!manual && Date.now() - (+localStorage.updChecked || 0) < 6 * 3600e3) return;
-  localStorage.updChecked = Date.now();
+  if (!manual && !init.check_update) return;
   if (manual) toast('Suche nach Updates …');
   try {
     const u = await inv('update_check');
     if (!u) { if (manual) toast(`PDF Werkbank ${init.version} ist aktuell`); return; }
-    if (!manual && localStorage.updSkip === u.version) return;
     $('#updText').textContent = `PDF Werkbank ${u.version} ist verfügbar (installiert: ${u.current}).` + (u.notes ? ' ' + u.notes.split('\n')[0].slice(0, 140) : '');
     $('#updBar').hidden = false;
-    $('#updLater').onclick = () => { $('#updBar').hidden = true; localStorage.updSkip = u.version; };
+    $('#updLater').onclick = () => { $('#updBar').hidden = true; };
     $('#updGo').onclick = installUpdate;
   } catch (e) { if (manual) toast(String(e), 6000); else console.warn(e); }
 }
@@ -916,7 +921,7 @@ async function selftest() {
   await loadStamps();
   drawRecent();
   $('#verLbl').textContent = init.version ? 'v' + init.version : '';
-  setTimeout(() => checkUpdate(false), 4000);
+  setTimeout(() => checkUpdate(false), 1500);
   drawTabs();
   if (init.adopt) adoptTab(init.adopt);
   else if (init.file) await openPath(init.file);

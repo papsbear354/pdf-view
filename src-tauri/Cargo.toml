@@ -1,6 +1,6 @@
 [package]
 name = "pdf-werkbank"
-version = "0.4.0"
+version = "0.4.1"
 description = "PDFs ansehen, unterschreiben, stempeln und beschriften"
 edition = "2021"
 

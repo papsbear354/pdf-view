@@ -41,7 +41,7 @@ Fertige Installer gibt es unter **Releases** bzw. als Artefakte der GitHub-Actio
 
 ### Updates
 
-Die App sucht beim Start (höchstens alle 6 Stunden) nach einer neuen Version und zeigt oben einen Hinweis mit „Jetzt aktualisieren“. Von Hand: **Datei → Nach Updates suchen**. Updates sind signiert; die App installiert nur, was mit dem Projektschlüssel unterschrieben ist.
+Die App sucht bei jedem Start nach einer neuen Version und zeigt oben einen Hinweis mit „Jetzt aktualisieren“. Von Hand: **Datei → Nach Updates suchen**. Updates sind signiert; die App installiert nur, was mit dem Projektschlüssel unterschrieben ist.
 
 ## Tastenkürzel
 
@@ -94,9 +94,8 @@ src-tauri/target/release/pdf-werkbank --selftest pfad/zu/test.pdf
 ### Neue Version veröffentlichen
 
 1. Version in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen.
-2. Committen, Tag setzen und pushen: `git tag v0.4.0 && git push origin main v0.4.0`.
-3. GitHub Actions baut alles und legt einen **Release-Entwurf** mit Installern, Update-Dateien und `latest.json` an.
-4. Entwurf auf GitHub prüfen und **„Publish release“** klicken – erst dann sehen die installierten Apps das Update.
+2. Committen, Tag setzen und pushen: `git tag v0.4.1 && git push origin main v0.4.1`.
+3. GitHub Actions baut alles, signiert und notarisiert die Mac-App, lädt Installer, Update-Dateien und `latest.json` hoch und **veröffentlicht das Release automatisch** – sobald alle Builds grün sind. Ab dann bieten die installierten Apps beim nächsten Start das Update an.
 
 Einmalig nötig: Das Repository-Secret `TAURI_SIGNING_PRIVATE_KEY` (Settings → Secrets and variables → Actions) mit dem privaten Update-Schlüssel. Der Schlüssel gehört **nicht** ins Repository; ohne ihn lassen sich keine Updates mehr ausliefern, also sicher aufbewahren.
 
