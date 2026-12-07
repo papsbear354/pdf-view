@@ -22,6 +22,7 @@ jobs:
             pdfium: win-x64
             bundles: nsis
             updater: windows-x86_64
+            label: Windows-Setup
             test: true
           - name: Mac (Apple Silicon)
             os: macos-latest
@@ -29,6 +30,7 @@ jobs:
             pdfium: mac-arm64
             bundles: app,dmg
             updater: darwin-aarch64
+            label: Mac-Apple-Silicon
             test: true
           - name: Mac (Intel)
             os: macos-latest
@@ -36,6 +38,7 @@ jobs:
             pdfium: mac-x64
             bundles: app,dmg
             updater: darwin-x86_64
+            label: Mac-Intel
             test: false
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -135,10 +138,12 @@ jobs:
           B=src-tauri/target/${{ matrix.target }}/release/bundle
           V=$(node -p "require('./src-tauri/tauri.conf.json').version")
           upd() { node -e 'const fs=require("fs");const [o,p,f,s]=process.argv.slice(1);fs.writeFileSync(o,JSON.stringify({platform:p,file:f,signature:fs.readFileSync(s,"utf8").trim()}))' "out/updater-$2.json" "$2" "$1" "$3"; }
-          # Leerzeichen raus, damit die Download-Adressen eindeutig sind
-          for f in "$B"/nsis/*.exe "$B"/dmg/*.dmg; do n=$(basename "$f"); cp "$f" "out/${n// /-}"; done
-          for s in "$B"/nsis/*.exe.sig; do n=$(basename "${s%.sig}"); upd "${n// /-}" ${{ matrix.updater }} "$s"; done
-          for t in "$B"/macos/*.app.tar.gz; do n="PDF-Werkbank_${V}_${{ matrix.updater }}.app.tar.gz"; cp "$t" "out/$n"; upd "$n" ${{ matrix.updater }} "$t.sig"; done
+          # Sprechende Namen: wofür ist welche Datei?
+          L=${{ matrix.label }}
+          for f in "$B"/nsis/*.exe; do cp "$f" "out/PDF-Werkbank_${V}_${L}.exe"; done
+          for f in "$B"/dmg/*.dmg; do cp "$f" "out/PDF-Werkbank_${V}_${L}.dmg"; done
+          for s in "$B"/nsis/*.exe.sig; do upd "PDF-Werkbank_${V}_${L}.exe" ${{ matrix.updater }} "$s"; done
+          for t in "$B"/macos/*.app.tar.gz; do n="PDF-Werkbank_${V}_Update-${L}.app.tar.gz"; cp "$t" "out/$n"; upd "$n" ${{ matrix.updater }} "$t.sig"; done
           ls -la out
 
       - uses: actions/upload-artifact@v4
@@ -169,7 +174,9 @@ jobs:
           path: art
           merge-multiple: true
       - run: node scripts/latest-json.mjs art > latest.json && cat latest.json
+      - run: node scripts/release-notes.mjs > notes.md && cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
+          body_path: notes.md
           files: latest.json
