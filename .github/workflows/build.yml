@@ -98,6 +98,10 @@ jobs:
             exit 1
           fi
           echo "APPLE_SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
+          # PDFium kommt nur ad-hoc signiert – für die Notarisierung mit unserer ID neu signieren
+          for f in src-tauri/pdfium/*.dylib; do
+            codesign --force --options runtime --timestamp --sign "$ID" "$f" || { echo "::error::Signieren von $f fehlgeschlagen"; exit 1; }
+          done
 
       # Update-Dateien werden mit dem privaten Schlüssel signiert (GitHub-Secret).
       # Ohne Secret (z. B. Pull Requests aus Forks) wird ohne Update-Dateien gebaut.
@@ -127,6 +131,12 @@ jobs:
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
             grep -iE 'error|failed|invalid' build.log | grep -v '^\s*Compiling' | tail -12 | while IFS= read -r l; do echo "::error::${l:0:300}"; done
+            # Bei abgelehnter Notarisierung Apples Begründung holen
+            NID=$(grep -oE 'for id [0-9a-f-]{36}' build.log | tail -1 | awk '{print $3}')
+            if [ -n "$NID" ] && [ -n "$APPLE_ID" ]; then
+              xcrun notarytool log "$NID" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" notary.json || true
+              node -e 'const j=require("./notary.json");for(const i of j.issues||[])console.log("::error::Apple: "+i.message+" – "+(i.path||"").split("/").slice(-2).join("/"))' || true
+            fi
           fi
           exit $rc
 
