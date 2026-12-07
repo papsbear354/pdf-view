@@ -126,7 +126,7 @@ jobs:
           npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${EXTRA[@]}" 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            grep -iE 'error|failed|invalid|notar|sign' build.log | grep -v '^\s*Compiling' | tail -12 | while IFS= read -r l; do echo "::error::${l:0:300}"; done
+            grep -iE 'error|failed|invalid' build.log | grep -v '^\s*Compiling' | tail -12 | while IFS= read -r l; do echo "::error::${l:0:300}"; done
           fi
           exit $rc
 
