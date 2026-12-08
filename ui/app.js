@@ -552,14 +552,21 @@ function drawAnns(only) {
     ov.replaceChildren(...anns.filter(a => a.page === i).sort((x, y) => (y.multiply ? 1 : 0) - (x.multiply ? 1 : 0)).map(mk));
   });
 }
+// Laufende Textbearbeitung sauber abschließen (leere Felder verschwinden)
+function endEdit() {
+  if (!editing) return; const id = editing; editing = null;
+  const el = document.querySelector(`.txt[data-id="${id}"]`); if (el) { el.onblur = null; el.blur(); }
+  const a = find(id); if (a && !a.text.trim()) { anns = anns.filter(x => x !== a); if (sel === id) sel = null; }
+}
 function startEdit(id) {
+  if (editing && editing !== id) endEdit();
   editing = id; sel = id; drawAnns(); const el = document.querySelector(`.txt[data-id="${id}"]`); if (!el) return;
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
   if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
   el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   el.oninput = () => { const a = find(id); if (a) { a.text = el.innerText.replace(/\n$/, ''); setDirty(true); } };
   el.onkeydown = e => { if (e.key === 'Escape') el.blur(); };
-  el.onblur = () => { const a = find(id); editing = null; if (a && !a.text.trim()) { anns = anns.filter(x => x !== a); sel = null; } drawAnns(); side(); status(); };
+  el.onblur = () => { if (editing !== id) return; endEdit(); drawAnns(); side(); status(); };
   side();
 }
 
@@ -622,7 +629,7 @@ $('#view').addEventListener('pointerdown', e => {
   }
   if (tool === 'text') {
     e.preventDefault(); if (a && a.type === 'text') { startEdit(a.id); return; }
-    snap(); const n = { id: 'a' + nid++, type: 'text', page: i, x: p.x, y: p.y - txt.size * .6, text: '', size: txt.size, color: txt.color };
+    endEdit(); snap(); const n = { id: 'a' + nid++, type: 'text', page: i, x: p.x, y: p.y - txt.size * .6, text: '', size: txt.size, color: txt.color };
     anns.push(n); setTimeout(() => startEdit(n.id)); return;
   }
   if (tool === 'stamp') { if (armed) placeStamp(armed, i, p.x, p.y); else toast('Erst rechts einen Stempel auswählen'); return; }

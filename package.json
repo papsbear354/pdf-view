@@ -1,7 +1,7 @@
 {
   "name": "pdf-werkbank",
   "private": true,
-  "version": "0.4.5",
+  "version": "0.4.6",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
