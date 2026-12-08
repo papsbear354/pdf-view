@@ -130,6 +130,8 @@ enum Job {
 #[derive(Clone)]
 pub struct Worker {
     tx: mpsc::Sender<Job>,
+    /// Ergebnis des Ladens von PDFium; wird erst bei Bedarf abgewartet
+    ready: std::sync::Arc<std::sync::Mutex<(Option<mpsc::Receiver<Result<(), String>>>, Option<String>)>>,
 }
 
 impl Worker {
@@ -162,13 +164,26 @@ impl Worker {
                 }
             })
             .map_err(|e| e.to_string())?;
-        ready_rx.recv().map_err(|e| e.to_string())??;
-        Ok(Worker { tx })
+        // Nicht warten: PDFium lädt, während das Fenster aufgebaut wird
+        Ok(Worker { tx, ready: std::sync::Arc::new(std::sync::Mutex::new((Some(ready_rx), None))) })
+    }
+
+    /// Fehler beim Laden von PDFium (wartet beim ersten Aufruf, bis PDFium geladen ist)
+    pub fn error(&self) -> Option<String> {
+        let mut g = self.ready.lock().unwrap();
+        if let Some(rx) = g.0.take() {
+            g.1 = match rx.recv() {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e),
+                Err(e) => Some(e.to_string()),
+            };
+        }
+        g.1.clone()
     }
 
     async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<Result<T, String>>) -> Job) -> Result<T, String> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(make(tx)).map_err(|_| "PDF-Kern läuft nicht".to_string())?;
+        self.tx.send(make(tx)).map_err(|_| self.error().unwrap_or_else(|| "PDF-Kern läuft nicht".to_string()))?;
         rx.await.map_err(|_| "PDF-Kern antwortet nicht".to_string())?
     }
     pub async fn open(&self, bytes: Vec<u8>, password: Option<String>) -> Result<OpenInfo, String> {

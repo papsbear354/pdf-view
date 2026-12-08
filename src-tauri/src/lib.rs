@@ -213,7 +213,7 @@ fn initial(app: AppHandle, window: Window, s: St) -> Initial {
         check_update,
         file,
         blank,
-        error: s.pdf_error.clone(),
+        error: s.pdf_error.clone().or_else(|| s.pdf.as_ref().and_then(|w| w.error())),
         stamp_dir: stamp_dir(&app, &s).to_string_lossy().to_string(),
         settings: s.settings.lock().unwrap().clone(),
         platform: std::env::consts::OS,
@@ -545,8 +545,9 @@ struct Stamp {
     src: String,
 }
 
+// async: läuft im Hintergrund, große Bilder oder ein Netzlaufwerk blockieren das Fenster nicht
 #[tauri::command]
-fn stamps_list(app: AppHandle, s: St) -> Result<Vec<Stamp>, String> {
+async fn stamps_list(app: AppHandle, s: St<'_>) -> Result<Vec<Stamp>, String> {
     let dir = stamp_dir(&app, &s);
     std::fs::create_dir_all(&dir).map_err(|_| format!("Stempelordner nicht erreichbar: {}", dir.display()))?;
     let mut names: Vec<String> = std::fs::read_dir(&dir)

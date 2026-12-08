@@ -804,7 +804,7 @@ async function saveClose() {
   if (dirty && !(await save())) return;
   if (tabs.length > 1) closeTab(doc.id, false); else inv('close_now');
 }
-$('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose;
+$('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose; $('#printBtn').onclick = () => printDoc();
 const dlg = $('#closeDlg');
 function askSave(name) {
   $('#cdText').textContent = `„${name}“ wurde bearbeitet.`; dlg.hidden = false; $('#cdSave').focus();
@@ -930,7 +930,8 @@ async function selftest() {
   if (s.shape && SHAPES[s.shape.kind]) Object.assign(shape, s.shape);
   if (s.dateStamp) Object.assign(dateSt, s.dateStamp);
   side(); status();
-  await loadStamps();
+  // Stempel im Hintergrund laden – das PDF soll nicht darauf warten
+  const stampsLoaded = loadStamps();
   drawRecent();
   $('#verLbl').textContent = init.version ? 'v' + init.version : '';
   setTimeout(() => checkUpdate(false), 1500);
@@ -938,5 +939,6 @@ async function selftest() {
   if (init.adopt) adoptTab(init.adopt);
   else if (init.file) await openPath(init.file);
   else if (init.blank) await newDoc();
+  await stampsLoaded;
   if (init.selftest && !init.adopt) selftest();
 })();
