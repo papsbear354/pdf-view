@@ -82,7 +82,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{window.calls.push([cmd,a]);switch(
   <button class="tb" data-t="erase" aria-pressed="false" title="Radierer (E) – löscht Stiftstriche"><svg viewBox="0 0 24 24"><path d="M8 20h12"/><path d="M4 15l9-9 6 6-7 7H8z"/><path d="M9 10l6 6"/></svg><span class="l">Radierer</span></button>
   <button class="tb" data-t="stamp" aria-pressed="false" title="Stempel / Unterschrift (S)"><svg viewBox="0 0 24 24"><path d="M9 4h6v6l3 3v3H6v-3l3-3z"/><path d="M5 20h14"/></svg><span class="l">Stempel</span></button>
  </div>
- <div class="grp">
+ <div class="grp" id="zoomGrp">
   <button class="tb" id="undoBtn" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
   <button class="tb" id="zoomOut" title="Verkleinern (Strg −)" aria-label="Verkleinern">−</button>
   <button class="tb" id="zoomFit" title="Seitenbreite (Strg 0)"><span id="zoomLbl">100 %</span></button>
@@ -91,9 +91,18 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{window.calls.push([cmd,a]);switch(
  <span class="sp"></span>
  <button class="tb" id="printBtn" data-doc title="Drucken (Strg+P)"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg><span class="l">Drucken</span></button>
  <button class="tb" id="sideBtn" aria-pressed="false" title="Seitenleiste ein-/ausblenden" aria-label="Seitenleiste"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
- <button class="btn" id="saveCloseBtn" title="Speichern und Fenster schließen (Strg+Enter)">Speichern &amp; schließen</button>
- <button class="btn" id="saveAsBtn" data-doc title="Als neue Datei speichern (Strg+⇧+S)">Speichern unter …</button>
- <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)">Speichern</button>
+ <div class="menu" id="moreMenu" hidden>
+  <button class="tb" id="moreBtn" aria-haspopup="menu" aria-expanded="false" title="Weitere Werkzeuge" aria-label="Weitere Werkzeuge"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+  <div class="pop right" role="menu" id="morePop" hidden></div>
+ </div>
+ <div class="menu split" id="saveMenu">
+  <button class="btn pri" id="saveBtn" title="In die Datei speichern (Strg+S)"><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v13a2 2 0 01-2 2H7a2 2 0 01-2-2z"/><path d="M8 3v5h7V3"/><rect x="8" y="13" width="8" height="5" rx="1"/></svg><span>Speichern</span></button>
+  <button class="btn pri caret" aria-haspopup="menu" aria-expanded="false" title="Weitere Speicher-Optionen" aria-label="Weitere Speicher-Optionen" data-doc>▾</button>
+  <div class="pop right" role="menu" hidden>
+   <button role="menuitem" data-cmd="save-as" data-doc>Speichern unter …<kbd>Strg+⇧+S</kbd></button>
+   <button role="menuitem" data-cmd="save-close" data-doc>Speichern &amp; schließen<kbd>Strg+Enter</kbd></button>
+  </div>
+ </div>
  <input type="file" id="imgIn" accept="image/png,image/jpeg,image/bmp,image/gif,image/webp,.bmp" multiple hidden>
 </header>
 <div id="tabbar"><div id="tabs" role="tablist" aria-label="Geöffnete PDFs"></div><button class="tabadd" id="tabAdd" title="Weiteres PDF öffnen (Strg+O)" aria-label="Weiteres PDF öffnen">+</button></div>

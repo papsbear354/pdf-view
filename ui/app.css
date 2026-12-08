@@ -4,7 +4,7 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-user-select:none;user-select:none}
 button,input{font:inherit;color:inherit}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid var(--line)}
+header{display:flex;flex-wrap:nowrap;overflow:hidden;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid var(--line)}
 .brand{font-weight:800;font-size:17px;letter-spacing:-.02em;white-space:nowrap}
 .doc{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30ch}
 .grp{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px}
@@ -19,7 +19,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 1
 .btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn:hover{border-color:var(--acc)}
 .btn:disabled{opacity:.45;cursor:default}
-.nodoc #saveBtn,.nodoc #saveCloseBtn,.nodoc #tools,.nodoc #undoBtn{opacity:.45;pointer-events:none}
+.nodoc #saveMenu,.nodoc #tools,.nodoc #zoomGrp,.nodoc #printBtn{opacity:.45;pointer-events:none}
 .banner{padding:8px 16px;background:var(--warn);border-bottom:1px solid var(--line);font-size:13px}
 main{display:grid;grid-template-columns:132px minmax(0,1fr) 292px;min-height:0;flex:1}
 #thumbs{overflow:auto;padding:14px 16px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px;align-items:center}
@@ -88,7 +88,7 @@ footer b{font-weight:600;color:var(--ink)}
 .has-tabs header .doc{display:none}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) 270px}#thumbs{display:none}}
 @media(max-width:720px){
- .doc,#saveCloseBtn{display:none}
+ .doc{display:none}
  main{grid-template-columns:minmax(0,1fr)}
  aside{position:fixed;left:0;right:0;bottom:0;max-height:62%;border:0;border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(0,0,0,.18);transform:translateY(105%);transition:transform .2s;z-index:5;border-radius:14px 14px 0 0}
  aside.open{transform:none}
@@ -180,3 +180,14 @@ body.t-shape .ov{cursor:crosshair;touch-action:none}
 .tabghost .gp div{width:58%;background:#fff;box-shadow:0 1px 3px #0002;background-image:repeating-linear-gradient(#fff 0 9px,#e7e7e7 9px 11px);background-size:72% 100%;background-repeat:no-repeat;background-position:50% 14px}
 .tabghost>span{max-width:260px;padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:600}
 @keyframes gpop{from{transform:scale(.6);opacity:0}}
+/* ---------- Kopfleiste: Speichern mit Menü, Überlauf-Menü ---------- */
+header>*:not(.doc):not(.sp){flex-shrink:0}
+header .ovf{display:none!important}
+header:has(.pop:not([hidden])){overflow:visible}
+.pop.right{left:auto;right:0}
+.pop button.on{color:var(--acc);font-weight:700}
+.split{display:flex}
+.split #saveBtn{display:inline-flex;align-items:center;gap:7px;border-radius:8px 0 0 8px}
+.split #saveBtn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.split .caret{border-radius:0 8px 8px 0;padding:0 9px;border-left-color:color-mix(in srgb,var(--bg) 35%,var(--ink))}
+@media(max-width:720px){.split #saveBtn span{display:none}}

@@ -737,12 +737,42 @@ function status() {
 
 /* ---------- Menüs ---------- */
 function closeMenus() { document.querySelectorAll('.menu .pop').forEach(p => { p.hidden = true; p.previousElementSibling.setAttribute('aria-expanded', 'false'); }); }
-document.querySelectorAll('.menu > .btn').forEach(b => b.onclick = e => {
+document.querySelectorAll('.menu > [aria-haspopup]').forEach(b => b.onclick = e => {
   e.stopPropagation(); const pop = b.nextElementSibling, open = pop.hidden; closeMenus();
-  if (open) { if (pop.contains($('#recentList'))) drawRecent(); pop.hidden = false; b.setAttribute('aria-expanded', 'true'); pop.querySelector('button:not([disabled])')?.focus(); }
+  if (open) { if (pop.contains($('#recentList'))) drawRecent(); if (pop.id === 'morePop') buildMore(); pop.hidden = false; b.setAttribute('aria-expanded', 'true'); pop.querySelector('button:not([disabled])')?.focus(); }
 });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) closeMenus(); });
 document.querySelectorAll('.pop').forEach(p => p.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) { closeMenus(); command(b.dataset.cmd); } }));
+/* ---------- Überlauf: was nicht in die Kopfleiste passt, wandert ins ⋯-Menü ---------- */
+// Reihenfolge = was zuerst ausgelagert wird
+const OVF = ['#zoomGrp', '#printBtn', '#sideBtn', '#pageMenu', '#tools'];
+let moreTargets = [];
+function fitHeader() {
+  const h = $('header'), more = $('#moreMenu');
+  OVF.forEach(s => $(s).classList.remove('ovf')); more.hidden = false;
+  let n = 0;
+  while (h.scrollWidth > h.clientWidth + 1 && n < OVF.length) $(OVF[n++]).classList.add('ovf');
+  more.hidden = n === 0;
+  if (n === 0 && !$('#morePop').hidden) closeMenus();
+}
+function buildMore() {
+  moreTargets = []; const out = [];
+  const item = (b, label, extra = '') => {
+    const m = /^(.*?)\s*\(([^)]+)\)$/.exec(label) || [0, label, ''];
+    moreTargets.push(b);
+    return `<button role="menuitem" data-mi="${moreTargets.length - 1}"${b.getAttribute('aria-pressed') === 'true' ? ' class="on"' : ''}>${esc(m[1])}${extra}${m[2] ? `<kbd>${esc(m[2])}</kbd>` : ''}</button>`;
+  };
+  for (const s of OVF) {
+    const el = $(s); if (!el.classList.contains('ovf')) continue;
+    if (out.length) out.push('<hr>');
+    if (s === '#pageMenu') { out.push(...[...el.querySelectorAll('.pop [data-cmd]')].map(b => b.outerHTML)); continue; }
+    const bs = el.matches('button') ? [el] : [...el.querySelectorAll('button')];
+    for (const b of bs) out.push(item(b, b.title || b.getAttribute('aria-label') || b.textContent.trim(), b.id === 'zoomFit' ? ` – ${esc($('#zoomLbl').textContent)}` : ''));
+  }
+  $('#morePop').innerHTML = out.join('');
+}
+$('#morePop').addEventListener('click', e => { const b = e.target.closest('[data-mi]'); if (!b) return; closeMenus(); moreTargets[+b.dataset.mi]?.click(); });
+new ResizeObserver(() => fitHeader()).observe($('header'));
 function command(c) {
   const needDoc = !['new', 'open', 'close', 'update'].includes(c);
   if (needDoc && !doc.id) return;
@@ -804,7 +834,7 @@ async function saveClose() {
   if (dirty && !(await save())) return;
   if (tabs.length > 1) closeTab(doc.id, false); else inv('close_now');
 }
-$('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose; $('#printBtn').onclick = () => printDoc(); $('#saveAsBtn').onclick = () => save(true);
+$('#saveBtn').onclick = () => save(); $('#printBtn').onclick = () => printDoc();
 const dlg = $('#closeDlg');
 function askSave(name) {
   $('#cdText').textContent = `„${name}“ wurde bearbeitet.`; dlg.hidden = false; $('#cdSave').focus();
