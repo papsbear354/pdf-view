@@ -804,7 +804,7 @@ async function saveClose() {
   if (dirty && !(await save())) return;
   if (tabs.length > 1) closeTab(doc.id, false); else inv('close_now');
 }
-$('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose; $('#printBtn').onclick = () => printDoc();
+$('#saveBtn').onclick = () => save(); $('#saveCloseBtn').onclick = saveClose; $('#printBtn').onclick = () => printDoc(); $('#saveAsBtn').onclick = () => save(true);
 const dlg = $('#closeDlg');
 function askSave(name) {
   $('#cdText').textContent = `„${name}“ wurde bearbeitet.`; dlg.hidden = false; $('#cdSave').focus();

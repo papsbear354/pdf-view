@@ -82,7 +82,10 @@ footer b{font-weight:600;color:var(--ink)}
 .box h2{margin:0 0 6px;font-size:18px}
 .box p{margin:0;color:var(--muted)}
 
-@media(max-width:1440px){.tb .l{display:none}.doc{max-width:22ch}}
+@media(max-width:1440px){.doc{max-width:22ch}.brand{display:none}}
+@media(max-width:1800px){.tb .l{display:none}}
+/* Dateiname steht schon im Reiter */
+.has-tabs header .doc{display:none}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) 270px}#thumbs{display:none}}
 @media(max-width:720px){
  .doc,#saveCloseBtn{display:none}
