@@ -53,6 +53,28 @@ jobs:
           Copy-Item "$d\Zweites.pdf" "$d\Drittes.pdf"
           & $exe.FullName "$d\Drittes.pdf"
           Start-Sleep 15; state 'nach drittem PDF'
+          # Dasselbe PDF nochmal
+          Start-Process $exe.FullName -ArgumentList "`"$d\Erstes.pdf`""
+          Start-Sleep 12; state 'nach Erstes.pdf ein zweites Mal'
+          # Über die registrierte Dateizuordnung (so startet Explorer/DocuWare)
+          $prog = Get-ChildItem 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue | Where-Object { Test-Path "$($_.PSPath)\shell\open\command" } |
+            Where-Object { (Get-ItemProperty "$($_.PSPath)\shell\open\command").'(default)' -match 'werkbank' } | Select-Object -First 1
+          $cmd = if ($prog) { (Get-ItemProperty "$($prog.PSPath)\shell\open\command").'(default)' } else { '' }
+          $ext = (Get-ItemProperty 'HKCU:\Software\Classes\.pdf' -ErrorAction SilentlyContinue).'(default)'
+          $ow = (Get-Item 'HKCU:\Software\Classes\.pdf\OpenWithProgids' -ErrorAction SilentlyContinue).Property -join ','
+          note "Zuordnung: ProgID=$($prog.PSChildName) Befehl=$cmd | .pdf default=$ext OpenWith=$ow"
+          if ($cmd) {
+            Copy-Item "$d\Zweites.pdf" "$d\Viertes mit Leerzeichen.pdf"
+            $line = $cmd -replace '%1', "$d\Viertes mit Leerzeichen.pdf"
+            Start-Process cmd -ArgumentList "/c start `"`" $line"
+            Start-Sleep 12; state 'nach Zuordnungs-Start'
+          }
+          Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force
+          Start-Sleep 2
+          # Selbsttest der installierten Version: Reiter, Reiter in neues Fenster, Speichern
+          Copy-Item "$d\Erstes.pdf" "$d\selftest.pdf"
+          $st = Start-Process $exe.FullName -ArgumentList '--selftest',"`"$d\selftest.pdf`"" -PassThru -Wait -RedirectStandardOutput "$d\st.txt"
+          note "Selbsttest Exitcode $($st.ExitCode): $((Get-Content "$d\st.txt" -Raw) -replace "`r?`n",' ')"
           # Absturzspuren
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
             Where-Object { $_.Message -match 'werkbank|WebView|msedgewebview' } | Select-Object -First 5 |
