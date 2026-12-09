@@ -1,0 +1,60 @@
+name: Windows-Test (zwei PDFs öffnen)
+
+# Diagnose: installiert die veröffentlichte Version und öffnet zwei PDFs nacheinander
+on:
+  push:
+    branches: [wintest]
+
+jobs:
+  zwei-pdfs:
+    runs-on: windows-latest
+    steps:
+      - name: Installieren und zwei PDFs öffnen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function note($m) { Write-Host "::warning::$m" }
+          $rel = Invoke-RestMethod https://api.github.com/repos/${{ github.repository }}/releases/latest
+          $a = $rel.assets | Where-Object name -like '*Windows-Setup.exe' | Select-Object -First 1
+          Invoke-WebRequest $a.browser_download_url -OutFile setup.exe
+          Start-Process .\setup.exe -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter 'pdf-werkbank.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Werkbank' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1 }
+          note "Version $($rel.tag_name), Programm: $($exe.FullName)"
+
+          # Zwei kleine PDFs erzeugen
+          function mkpdf($path, $text) {
+            $objs = @(
+              '<< /Type /Catalog /Pages 2 0 R >>',
+              '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+              '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+              "<< /Length $(("BT /F1 24 Tf 72 760 Td ($text) Tj ET").Length) >>`nstream`nBT /F1 24 Tf 72 760 Td ($text) Tj ET`nendstream",
+              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+            $sb = "%PDF-1.4`n"; $off = @()
+            for ($i = 0; $i -lt $objs.Count; $i++) { $off += $sb.Length; $sb += "$($i+1) 0 obj`n$($objs[$i])`nendobj`n" }
+            $x = $sb.Length; $sb += "xref`n0 $($objs.Count+1)`n0000000000 65535 f `n"
+            foreach ($o in $off) { $sb += ('{0:D10} 00000 n ' -f $o) + "`n" }
+            $sb += "trailer`n<< /Size $($objs.Count+1) /Root 1 0 R >>`nstartxref`n$x`n%%EOF"
+            [IO.File]::WriteAllText($path, $sb, [Text.Encoding]::ASCII)
+          }
+          $d = "$env:RUNNER_TEMP\pdfs"; New-Item -ItemType Directory $d | Out-Null
+          mkpdf "$d\Erstes.pdf" 'Erstes'; mkpdf "$d\Zweites.pdf" 'Zweites'
+
+          function state($when) {
+            $ps = Get-Process | Where-Object { $_.Path -eq $exe.FullName }
+            $t = ($ps | ForEach-Object { "PID $($_.Id): '$($_.MainWindowTitle)' resp=$($_.Responding)" }) -join ' | '
+            note "$when → $($ps.Count) Prozess(e): $t"
+          }
+
+          Start-Process $exe.FullName -ArgumentList "`"$d\Erstes.pdf`""
+          Start-Sleep 15; state 'nach erstem PDF'
+          Start-Process $exe.FullName -ArgumentList "`"$d\Zweites.pdf`""
+          Start-Sleep 15; state 'nach zweitem PDF'
+          Copy-Item "$d\Zweites.pdf" "$d\Drittes.pdf"
+          & $exe.FullName "$d\Drittes.pdf"
+          Start-Sleep 15; state 'nach drittem PDF'
+          # Absturzspuren
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'werkbank|WebView|msedgewebview' } | Select-Object -First 5 |
+            ForEach-Object { note ("Ereignis $($_.Id): " + ($_.Message -replace "`r?`n", ' ').Substring(0, [Math]::Min(300, $_.Message.Length))) }
+          Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force
