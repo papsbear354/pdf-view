@@ -336,7 +336,7 @@ async function drawRecent() {
   let list = [];
   try { list = (await inv('recent_list')) || []; } catch {}
   $('#recentList').innerHTML = list.length ? '<hr><div class="recent-h">Zuletzt geöffnet</div>' + list.slice(0, 8).map(r => `<button role="menuitem" class="recent" data-recent="${esc(r.path)}" title="${esc(r.path)}"><span>${esc(r.name)}</span></button>`).join('') : '';
-  $('#recentEmpty').innerHTML = list.length ? '<p class="muted">Zuletzt geöffnet</p>' + list.slice(0, 6).map(r => `<button data-recent="${esc(r.path)}" title="${esc(r.path)}">${esc(r.name)}</button>`).join('') : '';
+  const re = $('#recentEmpty'); if (re) re.innerHTML = list.length ? '<p class="muted">Zuletzt geöffnet</p>' + list.slice(0, 6).map(r => `<button data-recent="${esc(r.path)}" title="${esc(r.path)}">${esc(r.name)}</button>`).join('') : '';
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-recent]'); if (b) { closeMenus(); openPath(b.dataset.recent); } });
 // Seiten aus einem anderen PDF nach der aktuellen Seite einfügen
