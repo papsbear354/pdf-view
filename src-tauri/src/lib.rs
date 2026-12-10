@@ -285,7 +285,7 @@ async fn doc_import(app: AppHandle, window: Window, s: St<'_>, tab: u32, path: O
     let p = match path {
         Some(p) => PathBuf::from(p),
         None => {
-            let d = app.dialog().file().add_filter("PDF", &["pdf"]).set_title("PDF anhängen");
+            let d = app.dialog().file().set_parent(&window).add_filter("PDF", &["pdf"]).set_title("PDF anhängen");
             match tauri::async_runtime::spawn_blocking(move || d.blocking_pick_file()).await.map_err(|e| e.to_string())?.and_then(|p| p.into_path().ok()) {
                 Some(p) => p,
                 None => return Ok(None),
@@ -367,7 +367,7 @@ async fn doc_save(app: AppHandle, window: Window, s: St<'_>, tab: u32, anns: Vec
     };
     let saved = worker(&s)?.save(doc, edits(anns, layout, forms)).await?;
     let target = if save_as || file.is_none() {
-        let mut d = app.dialog().file().add_filter("PDF", &["pdf"]).set_file_name("Neues Dokument.pdf");
+        let mut d = app.dialog().file().set_parent(&window).add_filter("PDF", &["pdf"]).set_file_name("Neues Dokument.pdf");
         if let Some(f) = &file {
             if let Some(n) = f.file_name() {
                 d = d.set_file_name(n.to_string_lossy());
@@ -400,8 +400,9 @@ async fn doc_save(app: AppHandle, window: Window, s: St<'_>, tab: u32, anns: Vec
 }
 
 #[tauri::command]
-async fn open_dialog(app: AppHandle) -> Result<Option<String>, String> {
-    let d = app.dialog().file().add_filter("PDF", &["pdf"]);
+// Dialog gehört zum Fenster – sonst kann er unter Windows dahinter aufgehen
+async fn open_dialog(app: AppHandle, window: Window) -> Result<Option<String>, String> {
+    let d = app.dialog().file().set_parent(&window).add_filter("PDF", &["pdf"]);
     let r = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_file()).await.map_err(|e| e.to_string())?;
     Ok(r.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string()))
 }
@@ -598,8 +599,8 @@ fn stamp_remove(app: AppHandle, s: St, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn stamp_dir_choose(app: AppHandle, s: St<'_>) -> Result<Option<String>, String> {
-    let d = app.dialog().file().set_title("Stempelordner wählen (z. B. Netzlaufwerk für alle)");
+async fn stamp_dir_choose(app: AppHandle, window: Window, s: St<'_>) -> Result<Option<String>, String> {
+    let d = app.dialog().file().set_parent(&window).set_title("Stempelordner wählen (z. B. Netzlaufwerk für alle)");
     let r = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_folder()).await.map_err(|e| e.to_string())?;
     let Some(p) = r.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let v = {
