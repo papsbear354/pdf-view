@@ -29,7 +29,7 @@ const SHAPES = {
   cross: { name: 'Kreuz', icon: 'M4 4l16 16M20 4L4 20' },
 };
 const HINTS = {
-  select: 'Klicken wählt aus, Ziehen verschiebt, Entf löscht, Doppelklick bearbeitet Text',
+  select: 'Klicken wählt aus, Ziehen verschiebt, Entf löscht · PDF-Text markieren: darüberziehen, dann kopieren',
   text: 'Auf die Seite klicken und lostippen',
   pen: 'Schreiben mit Stift, Maus oder Finger – Tasten 1–5 wechseln die Stiftart, die Stifttaste radiert',
   shape: 'Auf der Seite ziehen – Haken und Kreuz auch per Klick. Tasten 1–6 wechseln die Form',
@@ -365,7 +365,7 @@ const io = new IntersectionObserver(es => es.forEach(e => { e.target._vis = e.is
 const ioT = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) renderThumb(+e.target.dataset.i); }), { root: $('#thumbs'), rootMargin: '400px 0px' });
 function build() {
   io.disconnect(); ioT.disconnect();
-  $('#pages').innerHTML = doc.pages.map((p, i) => `<div class="pg${p.orig == null ? ' blank' : ''}" data-i="${i}"><img alt=""><div class="ov"></div><div class="fl"></div></div>`).join('');
+  $('#pages').innerHTML = doc.pages.map((p, i) => `<div class="pg${p.orig == null ? ' blank' : ''}" data-i="${i}"><img alt=""><div class="tl"></div><div class="ov"></div><div class="fl"></div></div>`).join('');
   $('#thumbs').innerHTML = doc.pages.map((p, i) => `<button class="th" data-i="${i}"><img alt="" style="aspect-ratio:${p.w}/${p.h}">${i + 1}</button>`).join('');
   document.querySelectorAll('.pg').forEach(p => io.observe(p));
   document.querySelectorAll('.th').forEach(t => ioT.observe(t));
@@ -373,7 +373,7 @@ function build() {
 }
 async function renderPage(i) {
   const pg = document.querySelector(`.pg[data-i="${i}"]`), p = doc.pages[i]; if (!pg || !p || p.orig == null) return;
-  loadFields(i);
+  loadFields(i); loadText(i);
   const w = Math.round(p.w * Z * DPR()), key = `${p.src || 0}/${p.orig}/${p.rot}/${w}`;
   if (pg.dataset.rk === key) return;
   pg.dataset.rk = key; const id = doc.id;
@@ -394,6 +394,44 @@ async function renderThumb(i) {
 function layout() {
   document.querySelectorAll('.pg').forEach(el => { const p = doc.pages[el.dataset.i]; el.style.width = p.w * Z + 'px'; el.style.height = p.h * Z + 'px'; });
   $('#zoomLbl').textContent = Math.round(Z * 100) + ' %'; drawAnns(); drawFields();
+  document.querySelectorAll('.pg').forEach(pg => drawText(+pg.dataset.i));
+}
+
+/* ---------- Text markieren und kopieren ---------- */
+// Unsichtbarer Text über dem Seitenbild – die Auswahl kopiert man wie gewohnt (Strg/Cmd+C, Rechtsklick)
+const textCache = {};
+const tkey = p => `${p.src || doc.id}/${p.orig}/${p.rot}`;
+async function loadText(i) {
+  const p = doc.pages[i]; if (!p || p.orig == null) return;
+  const k = tkey(p); if (textCache[k]) return;
+  textCache[k] = [];
+  try { textCache[k] = (await inv('page_text', { doc: p.src || doc.id, page: p.orig, rot: p.rot })) || []; } catch (e) { console.error(e); }
+  drawText(i);
+}
+const measure = document.createElement('canvas').getContext('2d');
+function drawText(i) {
+  const pg = document.querySelector(`.pg[data-i="${i}"]`), p = doc.pages[i]; if (!pg || !p) return;
+  const tl = pg.querySelector('.tl'), runs = p.orig == null ? [] : textCache[tkey(p)] || [];
+  if (tl.dataset.z === String(Z) && tl.dataset.k === tkey(p) && tl.childElementCount) return;
+  // nicht neu aufbauen, solange hier gerade etwas markiert ist
+  const s = getSelection(); if (s.rangeCount && !s.isCollapsed && tl.contains(s.anchorNode)) return;
+  tl.dataset.z = String(Z); tl.dataset.k = tkey(p);
+  const out = [];
+  runs.forEach((r, n) => {
+    const [x, y, w, h] = r.r; if (!(w > 0 && h > 0)) return;
+    if (r.m == null) { measure.font = '100px sans-serif'; r.m = measure.measureText(r.t).width || 1; }
+    const fs = h * Z, sx = (w * Z) / (r.m * fs / 100), pad = fs * .6;
+    const sp = document.createElement('span'); sp.textContent = r.t;
+    // oben/unten aufgepolstert: Zwischenräume zwischen Zeilen treffen noch die Zeile
+    // …und nach rechts bis zum Seitenrand, damit ein Zug hinter das Zeilenende nicht ans Seitenende springt
+    // links ein Stück Rand, damit man auch knapp vor dem ersten Buchstaben ansetzen kann
+    const right = Math.max(0, (p.w - x - w) * Z) / sx, left = Math.min(x, h * 3) * Z;
+    sp.style.cssText = `left:${x * Z - left}px;top:${y * Z - pad}px;font-size:${fs}px;padding:${pad}px ${right}px ${pad}px ${left / sx}px;transform:scaleX(${sx})`;
+    out.push(sp);
+    // Zeilenwechsel bzw. Leerzeichen, damit der kopierte Text lesbar bleibt
+    const nx = runs[n + 1]; if (nx) out.push(Math.abs(nx.r[1] - y) > h * .5 ? document.createElement('br') : document.createTextNode(' '));
+  });
+  tl.replaceChildren(...out);
 }
 
 /* ---------- Formularfelder ---------- */
@@ -925,6 +963,8 @@ async function selftest() {
   const r = { ok: false };
   try {
     if (!doc.id) throw new Error('kein Dokument geladen');
+    // Textebene zum Markieren
+    await loadText(0); drawText(0); r.textSpans = document.querySelectorAll('.pg[data-i="0"] .tl span').length;
     const c = document.createElement('canvas'); c.width = 320; c.height = 110; const x = c.getContext('2d');
     x.fillStyle = '#fff'; x.fillRect(0, 0, 320, 110); x.strokeStyle = '#1f3a93'; x.lineWidth = 7; x.lineCap = 'round';
     x.beginPath(); x.moveTo(14, 80); x.bezierCurveTo(70, -10, 130, 140, 190, 40); x.bezierCurveTo(230, -5, 260, 100, 306, 50); x.stroke();
@@ -949,7 +989,7 @@ async function selftest() {
     const first = doc.id, path = doc.path; await newDoc(); const second = doc.id;
     activate(first); r.tabSwitch = doc.id === first && doc.pages.length === r.pages;
     await moveTab(second, false); r.tabsAfterMove = tabs.length;
-    r.ok = r.ok && r.tabSwitch && tabs.length === 1 && doc.path === path;
+    r.ok = r.ok && r.tabSwitch && tabs.length === 1 && doc.path === path && r.textSpans > 0;
   } catch (e) { r.error = String(e); }
   await inv('selftest_done', { result: r, path: doc.path || null });
 }

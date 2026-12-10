@@ -65,6 +65,13 @@ pub struct PageSpec {
 }
 
 /// Ein Formularfeld, Rechteck in Anzeige-Punkten (links, oben, Breite, Höhe)
+/// Ein Textstück der Seite (meist eine Zeile) mit Lage in Seitenpunkten: [x, y, Breite, Höhe]
+#[derive(Serialize, Debug)]
+pub struct TextRun {
+    pub t: String,
+    pub r: [f64; 4],
+}
+
 #[derive(Serialize, Debug)]
 pub struct Field {
     pub idx: i32,
@@ -121,6 +128,7 @@ enum Job {
     Open(Vec<u8>, Option<String>, oneshot::Sender<Result<OpenInfo, String>>),
     Render(u32, i32, i32, i32, oneshot::Sender<Result<Vec<u8>, String>>),
     Fields(u32, i32, i32, oneshot::Sender<Result<Vec<Field>, String>>),
+    Text(u32, i32, i32, oneshot::Sender<Result<Vec<TextRun>, String>>),
     Save(u32, Edits, oneshot::Sender<Result<Saved, String>>),
     Flatten(u32, Edits, oneshot::Sender<Result<OpenInfo, String>>),
     Blank(f64, f64, oneshot::Sender<Result<Vec<u8>, String>>),
@@ -156,6 +164,7 @@ impl Worker {
                         Job::Open(b, pw, r) => { let _ = r.send(core.open(b, pw)); }
                         Job::Render(d, p, w, rot, r) => { let _ = r.send(core.render(d, p, w, rot)); }
                         Job::Fields(d, p, rot, r) => { let _ = r.send(core.fields(d, p, rot)); }
+                        Job::Text(d, p, rot, r) => { let _ = r.send(core.text(d, p, rot)); }
                         Job::Save(d, e, r) => { let _ = r.send(core.save(d, &e)); }
                         Job::Flatten(d, e, r) => { let _ = r.send(core.flatten(d, &e)); }
                         Job::Blank(w, h, r) => { let _ = r.send(core.blank(w, h)); }
@@ -191,6 +200,9 @@ impl Worker {
     }
     pub async fn fields(&self, doc: u32, page: i32, rot: i32) -> Result<Vec<Field>, String> {
         self.ask(|r| Job::Fields(doc, page, rot, r)).await
+    }
+    pub async fn text(&self, doc: u32, page: i32, rot: i32) -> Result<Vec<TextRun>, String> {
+        self.ask(|r| Job::Text(doc, page, rot, r)).await
     }
     /// Druckfassung: alle Änderungen eingearbeitet, als eigenes (temporäres) Dokument geöffnet
     pub async fn flatten(&self, doc: u32, edits: Edits) -> Result<OpenInfo, String> {
@@ -412,6 +424,60 @@ impl<'a> Core<'a> {
     }
 
     /// Formularfelder einer Seite; Rechtecke passend zur Anzeige mit Zusatzdrehung `rot`
+    /// Text der Seite zum Markieren und Kopieren: Textstücke mit Lage (wie die Seite angezeigt wird)
+    pub fn text(&mut self, id: u32, index: i32, rot: i32) -> Result<Vec<TextRun>, String> {
+        let l = self.lib;
+        let d = self.docs.get(&id).ok_or("Dokument nicht geöffnet")?;
+        let mut out = Vec::new();
+        unsafe {
+            let page = l.FPDF_LoadPage(d.handle, index);
+            if page.is_null() {
+                return Err("Seite nicht gefunden".into());
+            }
+            let tp = l.FPDFText_LoadPage(page);
+            if !tp.is_null() {
+                let rot = rot.rem_euclid(4);
+                let (mut pw, mut ph) = (l.FPDF_GetPageWidthF(page) as f64, l.FPDF_GetPageHeightF(page) as f64);
+                if rot % 2 == 1 {
+                    std::mem::swap(&mut pw, &mut ph);
+                }
+                let (sw, sh) = ((pw * GEO_SCALE).round() as c_int, (ph * GEO_SCALE).round() as c_int);
+                let dev = |x: f64, y: f64| {
+                    let (mut dx, mut dy) = (0, 0);
+                    l.FPDF_PageToDevice(page, 0, 0, sw, sh, rot, x, y, &mut dx, &mut dy);
+                    (dx as f64 / GEO_SCALE, dy as f64 / GEO_SCALE)
+                };
+                let n = l.FPDFText_CountRects(tp, 0, -1);
+                for i in 0..n.max(0) {
+                    let (mut le, mut to, mut ri, mut bo) = (0.0, 0.0, 0.0, 0.0);
+                    if !l.is_true(l.FPDFText_GetRect(tp, i, &mut le, &mut to, &mut ri, &mut bo)) {
+                        continue;
+                    }
+                    let len = l.FPDFText_GetBoundedText(tp, le, to, ri, bo, std::ptr::null_mut(), 0);
+                    if len <= 0 {
+                        continue;
+                    }
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let got = l.FPDFText_GetBoundedText(tp, le, to, ri, bo, buf.as_mut_ptr(), buf.len() as c_int).max(0) as usize;
+                    buf.truncate(got);
+                    while buf.last() == Some(&0) {
+                        buf.pop();
+                    }
+                    let t: String = String::from_utf16_lossy(&buf).replace(['\r', '\n', '\u{2}'], "");
+                    if t.trim().is_empty() {
+                        continue;
+                    }
+                    let (ax, ay) = dev(le, to);
+                    let (bx, by) = dev(ri, bo);
+                    out.push(TextRun { t, r: [ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs()] });
+                }
+                l.FPDFText_ClosePage(tp);
+            }
+            l.FPDF_ClosePage(page);
+        }
+        Ok(out)
+    }
+
     pub fn fields(&mut self, id: u32, index: i32, rot: i32) -> Result<Vec<Field>, String> {
         let l = self.lib;
         let d = self.docs.get(&id).ok_or("Dokument nicht geöffnet")?;
@@ -1001,6 +1067,18 @@ mod tests {
 
         // Ergebnis zum Anschauen als JPEG ablegen
         let out = core.open(saved.bytes, None).unwrap();
+
+        // Text zum Markieren: Wörter samt Umlauten kommen mit sinnvoller Lage zurück
+        let runs = core.text(out.doc, 0, 0).unwrap();
+        let all: String = runs.iter().map(|r| r.t.as_str()).collect::<Vec<_>>().join("|");
+        println!("Text Seite 1: {all}");
+        assert!(all.contains("Prüfung äöü ß €") && all.contains("Zeile 2"), "{all}");
+        let z1 = runs.iter().find(|r| r.t.contains("Prüfung")).unwrap();
+        assert!(z1.r[0] > 50.0 && z1.r[0] < 70.0 && z1.r[1] > 50.0 && z1.r[1] < 80.0 && z1.r[2] > 50.0, "{:?}", z1.r);
+        // gedreht: Breite und Höhe tauschen sich
+        let rot = core.text(out.doc, 0, 1).unwrap();
+        let z1r = rot.iter().find(|r| r.t.contains("Prüfung")).unwrap();
+        assert!(z1r.r[3] > z1r.r[2], "{:?}", z1r.r);
         let tmp = std::env::temp_dir();
         for i in 0..2 {
             let jpg = core.render(out.doc, i, 900, 0).unwrap();

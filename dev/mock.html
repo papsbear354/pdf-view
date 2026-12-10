@@ -20,6 +20,7 @@ window.__TAURI__={core:{invoke:async(cmd,a)=>{window.calls.push([cmd,a]);switch(
  case 'doc_open':nd++;return{doc:nd===1?1:20+nd,name:a.path.split('/').pop(),path:a.path,pages,signed:false};
  case 'render':return fakePage(a.doc===7?1:a.page,a.width,a.rot||0);
  case 'doc_import':return{doc:7,name:'Anhang.pdf',path:'/x/Anhang.pdf',pages:[{w:842,h:595}],signed:false};
+ case 'page_text':{if(a.rot)return[];const m=document.createElement('canvas').getContext('2d'),run=(t,x,base,sz,f)=>{m.font=f;return{t,r:[x,base-sz*.8,m.measureText(t).width,sz]}};const i=a.page;return[run('Musterbau GmbH · Seite '+(i+1),56,60,11,'11px Helvetica'),run(i?'Prüfprotokoll':'Lieferschein',56,96,26,'bold 26px Helvetica'),...Array.from({length:14},(_,r)=>run('Position '+(r+1)+'   Kantteil nach Zeichnung 44'+r,64,165+r*24,11,'11px Helvetica'))];}
  case 'fields':return a.page===0&&a.doc===1?[{idx:0,kind:'text',name:'Empfänger',value:'',checked:false,options:[],sel:-1,multiline:false,readonly:false,rect:[300,40,240,22]},{idx:1,kind:'check',name:'Vollständig',value:'Off',checked:false,options:[],sel:-1,multiline:false,readonly:false,rect:[300,70,14,14]},{idx:2,kind:'combo',name:'Zustand',value:'',checked:false,options:['gut','beschädigt'],sel:-1,multiline:false,readonly:false,rect:[340,68,120,18]}]:[];
  case 'recent_list':return[{path:'/Beispiel/Lieferschein-2026-1184.pdf',name:'Lieferschein-2026-1184.pdf'},{path:'/Beispiel/Pruefprotokoll.pdf',name:'Pruefprotokoll.pdf'}];
  case 'print_prepare':window.lastPrint=a;return{doc:1,pages};

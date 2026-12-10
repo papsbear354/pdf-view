@@ -313,6 +313,12 @@ async fn fields(s: St<'_>, doc: u32, page: i32, rot: Option<i32>) -> Result<Vec<
     worker(&s)?.fields(doc, page, rot.unwrap_or(0)).await
 }
 
+/// Text einer Seite (zum Markieren und Kopieren)
+#[tauri::command]
+async fn page_text(s: St<'_>, doc: u32, page: i32, rot: Option<i32>) -> Result<Vec<pdf::TextRun>, String> {
+    worker(&s)?.text(doc, page, rot.unwrap_or(0)).await
+}
+
 fn edits(anns: Vec<pdf::Ann>, layout: Option<Vec<pdf::PageSpec>>, forms: Option<Vec<pdf::FormEdit>>) -> pdf::Edits {
     pdf::Edits { layout, anns, forms: forms.unwrap_or_default() }
 }
@@ -707,7 +713,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            initial, doc_open, doc_new, doc_import, fields, print_prepare, print_now, doc_close, recent_list, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
+            initial, doc_open, doc_new, doc_import, fields, page_text, print_prepare, print_now, doc_close, recent_list, render, doc_save, open_dialog, open_new_window, set_dirty, close_now,
             tab_activate, tab_close, tab_move,
             stamps_list, stamp_add, stamp_remove, stamp_dir_choose, stamp_dir_open, settings_set, selftest_done, update_check, update_install
         ])
