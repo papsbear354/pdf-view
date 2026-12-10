@@ -143,9 +143,16 @@ fn retitle(app: &AppHandle, label: &str) {
     }
 }
 
+/// Dateien, die macOS beim Start schickt, bevor die App eingerichtet ist
+static EARLY_FILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// Datei öffnen (macOS „Öffnen mit“): als Reiter im vordersten Fenster, sonst in einem neuen
 fn open_in_app(app: &AppHandle, path: PathBuf) {
-    let s = app.state::<AppState>();
+    // Noch nicht eingerichtet (Kaltstart per „Öffnen mit“): merken, setup() öffnet sie
+    let Some(s) = app.try_state::<AppState>() else {
+        EARLY_FILES.lock().unwrap().push(path);
+        return;
+    };
     let ready: Vec<String> = s.wins.lock().unwrap().iter().filter(|(_, w)| w.ready).map(|(l, _)| l.clone()).collect();
     let target = ready.iter().find(|l| app.get_webview_window(l).is_some_and(|w| w.is_focused().unwrap_or(false))).or(ready.first()).cloned();
     match target.and_then(|l| app.get_webview_window(&l)) {
@@ -732,7 +739,12 @@ pub fn run() {
                 counter: Mutex::new(0),
                 update_checked: Mutex::new(false),
             });
-            if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
+            let early: Vec<PathBuf> = std::mem::take(&mut *EARLY_FILES.lock().unwrap());
+            if !early.is_empty() {
+                for p in early {
+                    open_in_app(&handle, p);
+                }
+            } else if !cfg!(target_os = "macos") || pdf_from_args().is_some() || selftest {
                 new_window(&handle, Win { file: pdf_from_args(), ..Default::default() }, None)?;
             } else {
                 // macOS: kurz warten, ob die Datei per „Öffnen mit“ kommt
